@@ -71,10 +71,61 @@
           doCheck = false;
           installPhaseCommand = "install -Dt $out/bin target/release/examples/{poke,panel,locker}";
         });
+
+      # The shell is a cargo workspace of its own, see its Cargo.toml.
+      shellVendor = craneLib.vendorCargoDeps {
+        cargoLock = ./shell/Cargo.lock;
+        overrideVendorGitCheckout = packages: checkout:
+          if pkgs.lib.any (p: p.name == "amane") packages
+          then
+            checkout.overrideAttrs (old: {
+              patches =
+                (old.patches or [])
+                ++ [
+                  # Copying something after the last mouse was unplugged ended
+                  # the shell, which is what a KVM switch does. Not reported
+                  # upstream yet (https://github.com/MystiaFin/amane); drop it
+                  # once a rev we pin keeps its data device with the seat.
+                  ./shell/patches/amane-keep-data-device.patch
+                ];
+            })
+          else checkout;
+      };
+      shellArgs = {
+        src = pkgs.lib.fileset.toSource {
+          root = ./shell;
+          fileset = pkgs.lib.fileset.unions [./shell/Cargo.toml ./shell/Cargo.lock ./shell/src ./shell/examples ./shell/config.example.toml];
+        };
+        cargoVendorDir = shellVendor;
+        strictDeps = true;
+        nativeBuildInputs = [pkgs.pkg-config pkgs.makeWrapper];
+        buildInputs = with pkgs; [fontconfig freetype expat wayland libxkbcommon vulkan-loader libpulseaudio linux-pam];
+      };
+      shellArtifacts = craneLib.buildDepsOnly shellArgs;
+      # Looked for at run time only.
+      shellLibraries = pkgs.lib.makeLibraryPath [pkgs.vulkan-loader pkgs.wayland];
+      tezzeret-shell = craneLib.buildPackage (shellArgs
+        // {
+          cargoArtifacts = shellArtifacts;
+          # An rpath and not LD_LIBRARY_PATH, which every app it starts would get.
+          postFixup = ''
+            patchelf --add-rpath ${shellLibraries} $out/bin/tezzeret-shell
+            wrapProgram $out/bin/tezzeret-shell --suffix PATH : ${pkgs.lib.makeBinPath (with pkgs; [bash coreutils grim slurp wl-clipboard])}
+          '';
+          meta.mainProgram = "tezzeret-shell";
+        });
+      shellExamples = craneLib.buildPackage (shellArgs
+        // {
+          cargoArtifacts = shellArtifacts;
+          pname = "tezzeret-shell-examples";
+          cargoExtraArgs = "--locked --examples";
+          doCheck = false;
+          installPhaseCommand = "install -Dt $out/bin target/release/examples/tray";
+        });
     in {
       packages = {
         default = tezzeret;
-        inherit tezzeret river;
+        inherit tezzeret tezzeret-shell river;
       };
 
       checks = {
@@ -85,12 +136,45 @@
             cargoClippyExtraArgs = "--all-targets -- --deny warnings";
           });
         fmt = craneLib.cargoFmt {inherit src;};
+        inherit tezzeret-shell;
+        shell-clippy = craneLib.cargoClippy (shellArgs
+          // {
+            cargoArtifacts = shellArtifacts;
+            cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+          });
+        shell-fmt = craneLib.cargoFmt {inherit (shellArgs) src;};
+        shell-e2e =
+          pkgs.runCommand "tezzeret-shell-e2e" {
+            nativeBuildInputs = [river pkgs.dbus pkgs.wl-clipboard pkgs.libnotify] ++ testTools;
+            FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts pkgs.nerd-fonts.symbols-only];};
+            VK_DRIVER_FILES = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
+            TEZZERET_BIN = "${tezzeret}/bin/tezzeret";
+            POKE_BIN = "${examples}/bin/poke";
+            PANEL_BIN = "${examples}/bin/panel";
+            SHELL_BIN = "${tezzeret-shell}/bin/tezzeret-shell";
+            TRAY_BIN = "${shellExamples}/bin/tray";
+          } ''
+            export HOME=$TMPDIR
+            dbus-run-session --config-file=${pkgs.dbus}/share/dbus-1/session.conf bash ${./dev/shell-e2e.sh} $out
+          '';
         e2e = e2e river;
         e2e-river-0_5 = e2e pkgs.river;
       };
 
-      devShells.default = craneLib.devShell {
-        packages = [pkgs.rust-analyzer river] ++ testTools;
+      devShells = {
+        default = craneLib.devShell {
+          packages = [pkgs.rust-analyzer river] ++ testTools;
+        };
+        # For shell/. Cargo gets Amane with our patches from here too.
+        shell = craneLib.devShell {
+          inputsFrom = [tezzeret-shell];
+          packages = [pkgs.rust-analyzer river] ++ testTools;
+          LD_LIBRARY_PATH = shellLibraries;
+          shellHook = ''
+            root=$(git rev-parse --show-toplevel)/shell
+            mkdir -p $root/.cargo && ln -sfn ${shellVendor}/config.toml $root/.cargo/config.toml
+          '';
+        };
       };
     });
 }

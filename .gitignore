@@ -1,3 +1,4 @@
-/target
+target
+/shell/.cargo
 result
 result-*

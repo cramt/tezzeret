@@ -1,0 +1,52 @@
+diff --git a/src/wayland/seat.rs b/src/wayland/seat.rs
+index 444ba15..b0f0564 100644
+--- a/src/wayland/seat.rs
++++ b/src/wayland/seat.rs
+@@ -8,8 +8,16 @@ impl SeatHandler for WaylandState {
+         &mut self.seat
+     }
+ 
+-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: WlSeat) {
++    fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: WlSeat) {
+         self.create_clipboard_device(&seat);
++
++        /*
++         * kept for as long as the seat, not the pointer: an offer still on its way to a
++         * released device is dropped along with its id, and libwayland fails on the next one
++         */
++        if let Some(manager) = &self.data_device_manager {
++            self.data_device = Some(manager.get_data_device(qh, &seat));
++        }
+     }
+ 
+     fn new_capability(
+@@ -36,11 +44,6 @@ impl SeatHandler for WaylandState {
+                     .expect("failed to get pointer");
+ 
+                 self.pointer_device = Some(pointer);
+-
+-                // files are dropped where the pointer is, so it comes with the pointer
+-                if let Some(manager) = &self.data_device_manager {
+-                    self.data_device = Some(manager.get_data_device(qh, &seat));
+-                }
+             }
+ 
+             Capability::Keyboard => {
+@@ -68,8 +71,6 @@ impl SeatHandler for WaylandState {
+                 if let Some(pointer) = self.pointer_device.take() {
+                     pointer.pointer().release();
+                 }
+-
+-                self.data_device = None;
+             }
+ 
+             Capability::Keyboard => {
+@@ -83,6 +84,8 @@ impl SeatHandler for WaylandState {
+     }
+ 
+     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {
++        self.data_device = None;
++
+         if let Some(device) = self.clipboard_device.take() {
+             device.destroy();
+         }

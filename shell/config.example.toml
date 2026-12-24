@@ -1,0 +1,36 @@
+# ~/.config/tezzeret/shell.toml, with the defaults.
+
+# Blurred behind the lock screen; a plain colour without it.
+# wallpaper = "/home/me/wallpaper.jpg"
+
+[theme]
+surface = "#1b1b1b"
+raised = "#494748"
+outline = "#6d6767"
+text = "#aaa4a4"
+muted = "#aea9a6"
+accent = "#8b8683"
+on_accent = "#1b1b1b"
+font = "sans-serif"
+# Any with the Nerd Font symbols.
+icon_font = "Symbols Nerd Font"
+emoji_font = "Noto Color Emoji"
+# Of pop-ups, which never go below 0.9.
+opacity = 0.8
+
+[bar]
+width = 34.0
+
+[notifications]
+# false leaves them to another program.
+enable = true
+seconds = 7
+
+[commands]
+logout = "loginctl terminate-session \"$XDG_SESSION_ID\""
+suspend = "systemctl suspend"
+reboot = "systemctl reboot"
+shutdown = "systemctl poweroff"
+screenshot = "region=$(slurp) && grim -g \"$region\" - | wl-copy --type image/png"
+# Runs apps that need a terminal; the app goes after it.
+terminal = "ghostty -e"

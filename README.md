@@ -2,7 +2,7 @@
 
 COSMIC's tiling, as a window manager for [river](https://codeberg.org/river/river).
 
-Two crates:
+Two crates, and a shell to go with them:
 
 - **`crates/cosmic-tree`** is the tiling itself: a tree of windows, what every
   key and drop does to it, and where each window goes. No dependencies, no
@@ -10,6 +10,8 @@ Two crates:
   on another OS.
 - **`crates/tezzeret`** is the window manager: monitors, workspaces, floating
   windows, tab bars, and river's protocols.
+- **[`shell/`](shell/README.md)** is an optional bar, launcher, control center,
+  notifications and lock screen, drawn on the GPU.
 
 The behaviour comes from [`docs/cosmic-tiling-rules.md`](docs/cosmic-tiling-rules.md),
 the [Tessellate](https://github.com/AndyEveritt/tessellate) project's write-up

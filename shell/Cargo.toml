@@ -1,0 +1,42 @@
+# Its own workspace: the shell pulls in a GPU stack the window manager
+# shouldn't have to build.
+[workspace]
+
+[package]
+name = "tezzeret-shell"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/cramt/tezzeret"
+description = "Bar, launcher, control center, notifications and lock screen for tezzeret, drawn with Amane"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+# Not on crates.io yet (https://github.com/MystiaFin/amane/issues/36), and its
+# API still moves, so bump the rev on purpose.
+amane = { git = "https://github.com/MystiaFin/amane", rev = "0f4092a49227ccf64d82f1123ba0bb50effd9d26" }
+anyhow = "1"
+emojis = "0.9"
+fontconfig = "0.11"
+jiff = "0.2"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+swash = "0.2.10"
+toml = "0.9"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+zbus = "5"
+
+[dev-dependencies]
+# On tokio, its default, it would switch the shell's zbus to that too.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[profile.release]
+lto = "thin"
+
+# Unoptimised, a frame takes long enough to trip up tests.
+[profile.dev.package."*"]
+opt-level = 2
