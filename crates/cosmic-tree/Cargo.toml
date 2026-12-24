@@ -1,0 +1,12 @@
+[package]
+name = "cosmic-tree"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "COSMIC's tiling behaviour as a pure data structure: no compositor, no dependencies"
+
+[lints]
+workspace = true
+
+[dependencies]
