@@ -1,4 +1,4 @@
-# ~/.config/oxbow/config.toml. Everything is optional; these are the defaults,
+# ~/.config/tezzeret/config.toml. Everything is optional; these are the defaults,
 # except for the startup programs and the bindings.
 
 gaps = { outer = 0, inner = 8 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs oxbow in a headless river with two 1280x720 outputs, opens terminals,
+# Runs tezzeret in a headless river with two 1280x720 outputs, opens terminals,
 # presses real keys and drags with a real pointer, and checks where every
 # window ends up. Needs river, foot and grim (`nix develop`).
 #
@@ -7,11 +7,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-if [ -z "${OXBOW_BIN:-}" ]; then
+if [ -z "${TEZZERET_BIN:-}" ]; then
   cargo build --quiet --all-targets
-  OXBOW_BIN=target/debug/oxbow POKE_BIN=target/debug/examples/poke
+  TEZZERET_BIN=target/debug/tezzeret POKE_BIN=target/debug/examples/poke
 fi
-OXBOW_BIN=$(realpath "$OXBOW_BIN") POKE_BIN=$(realpath "$POKE_BIN")
+TEZZERET_BIN=$(realpath "$TEZZERET_BIN") POKE_BIN=$(realpath "$POKE_BIN")
 out=$(realpath -m "${1:-$(mktemp -d)}")
 mkdir -p "$out"
 
@@ -27,14 +27,14 @@ trap finish EXIT
 unset WAYLAND_DISPLAY DISPLAY
 export XDG_RUNTIME_DIR=$run
 export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-export RUST_LOG=oxbow=debug NO_COLOR=1
+export RUST_LOG=tezzeret=debug NO_COLOR=1
 
 # No gaps or borders keeps the numbers below round.
 cat >"$run/config.toml" <<C
 gaps = { outer = 0, inner = 0 }
 theme.active_hint = 0
 C
-river -no-xwayland -c "exec $OXBOW_BIN --config $run/config.toml 2>$out/oxbow.log" 2>"$out/river.log" &
+river -no-xwayland -c "exec $TEZZERET_BIN --config $run/config.toml 2>$out/tezzeret.log" 2>"$out/river.log" &
 pids+=($!)
 for _ in $(seq 100); do
   [ -S "$run/wayland-1" ] && break
@@ -44,7 +44,7 @@ export WAYLAND_DISPLAY=wayland-1
 
 poke() { timeout 30 "$POKE_BIN" "$@"; }
 
-scene() { grep -o 'scene: .*' "$out/oxbow.log" | tail -1 | cut -c8-; }
+scene() { grep -o 'scene: .*' "$out/tezzeret.log" | tail -1 | cut -c8-; }
 
 passed=0
 # expect NAME SCENE: waits for the last logged scene to be this one.
@@ -59,7 +59,7 @@ expect() {
     sleep 0.1
   done
   printf 'FAIL  %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$(scene)"
-  tail -5 "$out/oxbow.log" | grep -v DEBUG || true
+  tail -5 "$out/tezzeret.log" | grep -v DEBUG || true
   exit 1
 }
 term() {
@@ -159,5 +159,5 @@ expect "empty workspaces go away" "A* 0,0 1280x720 | $R | focus A"
 key Super Up
 expect "nothing left above" "A* 0,0 1280x720 | $R | focus A"
 
-if grep -v DEBUG "$out/oxbow.log" | grep -E 'WARN|ERROR|panicked'; then exit 1; fi
+if grep -v DEBUG "$out/tezzeret.log" | grep -E 'WARN|ERROR|panicked'; then exit 1; fi
 echo "$passed checks passed, screenshots in $out"

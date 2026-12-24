@@ -70,7 +70,7 @@ impl Pixels {
 
     /// The compositor maps this; we only ever write it once.
     pub fn into_memfd(self) -> std::io::Result<impl AsFd> {
-        let mut file = File::from(memfd_create("oxbow-tabs", MemfdFlags::CLOEXEC)?);
+        let mut file = File::from(memfd_create("tezzeret-tabs", MemfdFlags::CLOEXEC)?);
         file.write_all(&self.data)?;
         Ok(file)
     }

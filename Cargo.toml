@@ -6,7 +6,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/cramt/oxbow"
+repository = "https://github.com/cramt/tezzeret"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

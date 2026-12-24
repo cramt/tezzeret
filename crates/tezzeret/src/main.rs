@@ -18,12 +18,12 @@ use tracing_subscriber::EnvFilter;
 use wayland_client::Connection;
 
 const USAGE: &str = "\
-oxbow: COSMIC-style tiling for river
+tezzeret: COSMIC-style tiling for river
 
-usage: river -c oxbow
-       oxbow [--config FILE] [--check]
+usage: river -c tezzeret
+       tezzeret [--config FILE] [--check]
 
-  --config FILE  instead of ~/.config/oxbow/config.toml
+  --config FILE  instead of ~/.config/tezzeret/config.toml
   --check        read the config, say what is wrong with it, and quit";
 
 fn main() -> anyhow::Result<()> {

@@ -1,4 +1,4 @@
-# oxbow
+# tezzeret
 
 COSMIC's tiling, as a window manager for [river](https://codeberg.org/river/river).
 
@@ -8,7 +8,7 @@ Two crates:
   key and drop does to it, and where each window goes. No dependencies, no
   Wayland, windows are any `Copy + Eq` type. Use it in another compositor, or
   on another OS.
-- **`crates/oxbow`** is the window manager: monitors, workspaces, floating
+- **`crates/tezzeret`** is the window manager: monitors, workspaces, floating
   windows, tab bars, and river's protocols.
 
 The behaviour comes from [`docs/cosmic-tiling-rules.md`](docs/cosmic-tiling-rules.md),
@@ -21,11 +21,11 @@ a test fails if one is missing. Quirks are copied, not fixed.
 Needs river 0.5 or newer.
 
 ```sh
-river -c oxbow
+river -c tezzeret
 ```
 
 Keyboard layout comes from `XKB_DEFAULT_LAYOUT` and friends. For settings, see
-[`config.example.toml`](config.example.toml); `oxbow --check` tells you what is
+[`config.example.toml`](config.example.toml); `tezzeret --check` tells you what is
 wrong with yours. The shortcuts are COSMIC's:
 
 | Keys | |

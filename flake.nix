@@ -1,5 +1,5 @@
 {
-  description = "oxbow: COSMIC-style tiling for the river compositor";
+  description = "tezzeret: COSMIC-style tiling for the river compositor";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -20,22 +20,22 @@
         root = ./.;
         fileset = pkgs.lib.fileset.unions [
           (craneLib.fileset.commonCargoSources ./.)
-          ./crates/oxbow/protocol
+          ./crates/tezzeret/protocol
           # The tests check themselves against it.
           ./docs/cosmic-tiling-rules.md
         ];
       };
       commonArgs = {
         inherit src;
-        pname = "oxbow";
+        pname = "tezzeret";
         version = "0.1.0";
         strictDeps = true;
       };
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
-      oxbow = craneLib.buildPackage (commonArgs
+      tezzeret = craneLib.buildPackage (commonArgs
         // {
           inherit cargoArtifacts;
-          meta.mainProgram = "oxbow";
+          meta.mainProgram = "tezzeret";
         });
       poke = craneLib.buildPackage (commonArgs
         // {
@@ -47,12 +47,12 @@
         });
     in {
       packages = {
-        default = oxbow;
-        inherit oxbow;
+        default = tezzeret;
+        inherit tezzeret;
       };
 
       checks = {
-        inherit oxbow;
+        inherit tezzeret;
         clippy = craneLib.cargoClippy (commonArgs
           // {
             inherit cargoArtifacts;
@@ -60,10 +60,10 @@
           });
         fmt = craneLib.cargoFmt {inherit src;};
         e2e =
-          pkgs.runCommand "oxbow-e2e" {
+          pkgs.runCommand "tezzeret-e2e" {
             nativeBuildInputs = with pkgs; [river foot grim];
             FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
-            OXBOW_BIN = "${oxbow}/bin/oxbow";
+            TEZZERET_BIN = "${tezzeret}/bin/tezzeret";
             POKE_BIN = "${poke}/bin/poke";
           } ''
             export HOME=$TMPDIR

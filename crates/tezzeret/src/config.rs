@@ -281,7 +281,7 @@ fn default_path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-    Some(base.join("oxbow/config.toml"))
+    Some(base.join("tezzeret/config.toml"))
 }
 
 #[cfg(test)]
