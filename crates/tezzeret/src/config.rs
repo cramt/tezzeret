@@ -9,7 +9,9 @@ use anyhow::{Context, bail};
 use cosmic_tree::{Axis, Gaps};
 use serde::Deserialize;
 
-use crate::{action::Action, desk::Settings, river::river_seat_v1::Modifiers};
+use crate::{
+    action::Action, desk::Settings, input::InputSettings, river::river_seat_v1::Modifiers,
+};
 
 /// COSMIC's shortcuts, minus the ones for parts of its desktop.
 const DEFAULT_BINDINGS: &[(&str, &str)] = &[
@@ -43,6 +45,14 @@ const ARROWS: [(&str, &str, &str, &str); 4] = [
 pub struct KeyCombo {
     pub modifiers: u32,
     pub keysym: u32,
+}
+
+impl KeyCombo {
+    /// Volume, brightness, playback: the ones that should also work while the
+    /// screen is locked.
+    pub fn is_media_key(self) -> bool {
+        (0x1008_0000..0x1009_0000).contains(&self.keysym)
+    }
 }
 
 impl FromStr for KeyCombo {
@@ -170,6 +180,7 @@ struct File {
     focus_follows_pointer: bool,
     pointer_follows_focus: bool,
     startup: Vec<String>,
+    input: InputSettings,
     /// On top of the defaults. An empty string takes one away.
     bindings: BTreeMap<String, String>,
 }
@@ -183,6 +194,7 @@ impl Default for File {
             focus_follows_pointer: false,
             pointer_follows_focus: false,
             startup: Vec::new(),
+            input: InputSettings::default(),
             bindings: BTreeMap::new(),
         }
     }
@@ -195,6 +207,7 @@ pub struct Config {
     pub focus_follows_pointer: bool,
     pub pointer_follows_focus: bool,
     pub startup: Vec<String>,
+    pub input: InputSettings,
     pub bindings: BTreeMap<KeyCombo, Action>,
 }
 
@@ -257,6 +270,7 @@ impl Config {
             focus_follows_pointer: file.focus_follows_pointer,
             pointer_follows_focus: file.pointer_follows_focus,
             startup: file.startup,
+            input: file.input,
             bindings,
         })
     }
@@ -336,6 +350,10 @@ mod tests {
             ("bindings.\"Hyper+q\" = \"close\"", "hyper"),
             ("bindings.\"Super+Lefty\" = \"close\"", "Lefty"),
             ("theme.accent = \"blue\"", "blue"),
+            (
+                "input.acceleration = { profile = \"flat\", speed = 2.0 }",
+                "between -1 and 1",
+            ),
         ] {
             let error = format!("{:#}", Config::parse(Some(text)).unwrap_err());
             assert!(error.contains(needle), "{error}");

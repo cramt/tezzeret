@@ -37,18 +37,44 @@
           inherit cargoArtifacts;
           meta.mainProgram = "tezzeret";
         });
-      poke = craneLib.buildPackage (commonArgs
+      # What river 0.6 will be: the first with river-workspace-v1, so panels can
+      # show workspaces (https://codeberg.org/river/river/pulls/1572). Drop it
+      # for pkgs.river once nixpkgs has 0.6.
+      river = pkgs.river.overrideAttrs {
+        version = "0.6.0-dev";
+        src = pkgs.fetchFromCodeberg {
+          owner = "river";
+          repo = "river";
+          rev = "e133fed0f340c05274dda344b1fd41f22e6974f5";
+          hash = "sha256-72tGrlC1T+ziDINxsfhRVnhBF7/3Apx1jevbpDT4KU8=";
+        };
+      };
+      testTools = with pkgs; [foot grim wlr-randr];
+      e2e = river:
+        pkgs.runCommand "tezzeret-e2e" {
+          nativeBuildInputs = [river] ++ testTools;
+          FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
+          TEZZERET_BIN = "${tezzeret}/bin/tezzeret";
+          POKE_BIN = "${examples}/bin/poke";
+          PANEL_BIN = "${examples}/bin/panel";
+          LOCKER_BIN = "${examples}/bin/locker";
+        } ''
+          export HOME=$TMPDIR
+          mkdir dev && cp ${./dev/e2e.sh} dev/e2e.sh
+          bash dev/e2e.sh $out
+        '';
+      examples = craneLib.buildPackage (commonArgs
         // {
           inherit cargoArtifacts;
-          pname = "poke";
-          cargoExtraArgs = "--locked --example poke";
+          pname = "tezzeret-examples";
+          cargoExtraArgs = "--locked --examples";
           doCheck = false;
-          installPhaseCommand = "install -D target/release/examples/poke $out/bin/poke";
+          installPhaseCommand = "install -Dt $out/bin target/release/examples/{poke,panel,locker}";
         });
     in {
       packages = {
         default = tezzeret;
-        inherit tezzeret;
+        inherit tezzeret river;
       };
 
       checks = {
@@ -59,21 +85,12 @@
             cargoClippyExtraArgs = "--all-targets -- --deny warnings";
           });
         fmt = craneLib.cargoFmt {inherit src;};
-        e2e =
-          pkgs.runCommand "tezzeret-e2e" {
-            nativeBuildInputs = with pkgs; [river foot grim];
-            FONTCONFIG_FILE = pkgs.makeFontsConf {fontDirectories = [pkgs.dejavu_fonts];};
-            TEZZERET_BIN = "${tezzeret}/bin/tezzeret";
-            POKE_BIN = "${poke}/bin/poke";
-          } ''
-            export HOME=$TMPDIR
-            mkdir dev && cp ${./dev/e2e.sh} dev/e2e.sh
-            bash dev/e2e.sh $out
-          '';
+        e2e = e2e river;
+        e2e-river-0_5 = e2e pkgs.river;
       };
 
       devShells.default = craneLib.devShell {
-        packages = with pkgs; [rust-analyzer river foot grim];
+        packages = [pkgs.rust-analyzer river] ++ testTools;
       };
     });
 }

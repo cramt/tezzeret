@@ -12,6 +12,11 @@ pointer_follows_focus = false
 
 startup = ["waybar"]
 
+# Left alone unless set.
+[input]
+repeat = { rate = 25, delay = 600 }
+acceleration = { profile = "flat", speed = 0.0 }  # or "adaptive"; -1 to 1
+
 [theme]
 accent = "#63d0df"
 background = "#1b1b1b"

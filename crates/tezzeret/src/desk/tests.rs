@@ -265,3 +265,39 @@ fn fullscreen_covers_and_uncovers() {
     d.open(WindowId(9), Hints::default());
     assert_eq!(d.scene().windows.len(), 4);
 }
+
+fn shown(desk: &Desk) -> Vec<(MonitorId, u32, bool)> {
+    desk.workspaces()
+        .iter()
+        .map(|w| (w.monitor, w.index, w.active))
+        .collect()
+}
+
+#[test]
+fn panels_see_the_workspaces_and_can_pick_one() {
+    let mut d = desk();
+    assert_eq!(shown(&d), [(LEFT, 0, true), (RIGHT, 0, true)]);
+    d.open(A, Hints::default());
+    d.open(B, Hints::default());
+    press(&mut d, &["move-to-workspace 2"]);
+    let all = [
+        (LEFT, 0, false),
+        (LEFT, 1, true),
+        (LEFT, 2, false),
+        (RIGHT, 0, true),
+    ];
+    assert_eq!(shown(&d), all);
+
+    let first = d.workspaces()[0].id;
+    press(&mut d, &["output right"]);
+    d.activate_workspace(first);
+    assert_eq!((workspace(&d), d.focused()), ((0, 0), Some(A)));
+
+    // Closing A leaves its workspace for good, and B's moves up a place but
+    // is still the same one.
+    let second = d.workspaces()[1].id;
+    d.closed(A);
+    d.activate_workspace(second);
+    assert_eq!(d.workspaces()[0].id, second);
+    assert_eq!(shown(&d)[0], (LEFT, 0, true));
+}

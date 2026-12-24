@@ -35,13 +35,17 @@ use crate::{
     config::Config,
     desk::{
         CoverKind, Desk, Effect, Hints, MonitorId, Outline, Placed, Scene, Show, TabBar, WindowId,
+        WorkspaceId,
     },
+    input::InputSettings,
     paint::{Bar, Painter},
     river::{
         river_decoration_v1::RiverDecorationV1,
+        river_input_manager_v1::RiverInputManagerV1,
         river_layer_shell_output_v1::{self, RiverLayerShellOutputV1},
         river_layer_shell_seat_v1::{self, RiverLayerShellSeatV1},
         river_layer_shell_v1::RiverLayerShellV1,
+        river_libinput_config_v1::RiverLibinputConfigV1,
         river_node_v1::RiverNodeV1,
         river_output_v1::{self, RiverOutputV1},
         river_pointer_binding_v1::{self, RiverPointerBindingV1},
@@ -53,6 +57,7 @@ use crate::{
         river_xkb_bindings_seat_v1::{self, RiverXkbBindingsSeatV1},
         river_xkb_bindings_v1::RiverXkbBindingsV1,
     },
+    workspaces::Workspaces,
 };
 
 const BTN_LEFT: u32 = 0x110;
@@ -85,6 +90,13 @@ enum Input {
     TabClicked(WindowId),
     TabClosed(WindowId),
     TabPulled(WindowId, Point),
+    WorkspaceClicked(WorkspaceId),
+}
+
+/// What a key does, and whether it does it on a locked screen.
+pub struct Bound {
+    action: Action,
+    when_locked: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -212,6 +224,8 @@ pub struct App {
     over_tabs: OverTabs,
     wl_pointer: Option<(wl_pointer::WlPointer, Option<WpCursorShapeDeviceV1>)>,
     inputs: Vec<Input>,
+    workspaces: Option<Workspaces>,
+    locked: bool,
     /// Bottom to top, as river last heard it.
     order: Vec<WindowId>,
     /// Only for logging what changed.
@@ -236,6 +250,8 @@ impl App {
             over_tabs: OverTabs::default(),
             wl_pointer: None,
             inputs: Vec::new(),
+            workspaces: None,
+            locked: false,
             order: Vec::new(),
             last_scene: Scene::default(),
             next_id: 0,
@@ -302,7 +318,7 @@ impl App {
 
     // Manage: decisions, sizes and focus
 
-    fn manage(&mut self) {
+    fn manage(&mut self, qh: &QueueHandle<Self>) {
         self.sync_outputs();
         self.close_windows();
         self.open_windows();
@@ -334,6 +350,7 @@ impl App {
         }
         self.manage_windows(&scene);
         self.manage_seat(&scene, by_key, focus_before);
+        self.manage_workspaces(qh);
         if let Some(wm) = &self.globals.wm {
             wm.manage_finish();
         }
@@ -498,6 +515,7 @@ impl App {
             Input::TabClicked(w) => self.desk.focus(w),
             Input::TabClosed(w) => self.perform(Effect::Close(w)),
             Input::TabPulled(w, p) => self.desk.start_tab_drag(w, p),
+            Input::WorkspaceClicked(id) => self.desk.activate_workspace(id),
         }
     }
 
@@ -610,7 +628,10 @@ impl App {
             _ => {}
         }
 
-        if seat.layer_focus != LayerFocus::Taken && seat.told_focus != Some(scene.focus) {
+        if !self.locked
+            && seat.layer_focus != LayerFocus::Taken
+            && seat.told_focus != Some(scene.focus)
+        {
             match scene.focus.and_then(|id| self.windows.get(&id)) {
                 Some(w) => seat.proxy.focus_window(&w.proxy),
                 None => seat.proxy.clear_focus(),
@@ -627,6 +648,40 @@ impl App {
             seat.proxy.pointer_warp(r.x + r.w / 2, r.y + r.h / 2);
         }
         seat.pointer_before = seat.pointer;
+    }
+
+    fn manage_workspaces(&mut self, qh: &QueueHandle<Self>) {
+        let Some(workspaces) = &mut self.workspaces else {
+            return;
+        };
+        let outputs = self.outputs.iter().map(|o| (o.id, &o.proxy));
+        workspaces.sync(&self.desk.workspaces(), outputs, qh);
+        workspaces.drop_groups(|id| self.outputs.iter().any(|o| o.id == id));
+    }
+
+    /// River starts a manage sequence for this by itself.
+    pub fn workspace_clicked(&mut self, id: WorkspaceId) {
+        if !self.locked {
+            self.inputs.push(Input::WorkspaceClicked(id));
+        }
+    }
+
+    pub fn input_settings(&self) -> InputSettings {
+        self.config.input
+    }
+
+    /// Nothing held down survives it: river doesn't say when it is let go.
+    fn lock(&mut self) {
+        self.locked = true;
+        self.inputs.extend([Input::Super(false), Input::ButtonsUp]);
+    }
+
+    /// River leaves giving the keyboard back to us.
+    fn unlock(&mut self) {
+        self.locked = false;
+        if let Some(seat) = &mut self.seat {
+            seat.told_focus = None;
+        }
     }
 
     // Render: positions, borders, tab bars
@@ -942,6 +997,15 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 g.keys = Some(registry.bind(name, 3, qh, ()));
             }
             "river_layer_shell_v1" => g.layers = Some(registry.bind(name, 1, qh, ())),
+            "river_workspace_manager_v1" => {
+                app.workspaces = Some(Workspaces::new(registry.bind(name, 1, qh, ())));
+            }
+            "river_input_manager_v1" if app.config.input.repeat.is_some() => {
+                drop(registry.bind::<RiverInputManagerV1, _, _>(name, 1, qh, ()));
+            }
+            "river_libinput_config_v1" if app.config.input.acceleration.is_some() => {
+                drop(registry.bind::<RiverLibinputConfigV1, _, _>(name, 1, qh, ()));
+            }
             "wl_compositor" => g.compositor = Some(registry.bind(name, version.min(6), qh, ())),
             "wl_shm" => g.shm = Some(registry.bind(name, 1, qh, ())),
             "wp_viewporter" => g.viewporter = Some(registry.bind(name, 1, qh, ())),
@@ -973,7 +1037,7 @@ impl Dispatch<RiverWindowManagerV1, ()> for App {
                 app.done = true;
             }
             Event::Finished => app.done = true,
-            Event::ManageStart => app.manage(),
+            Event::ManageStart => app.manage(qh),
             Event::RenderStart => app.render(qh),
             Event::Window { id: proxy } => {
                 let id = WindowId(app.id());
@@ -1026,7 +1090,11 @@ impl Dispatch<RiverWindowManagerV1, ()> for App {
                     .iter()
                     .map(|(combo, action)| {
                         let mods = Modifiers::from_bits_retain(combo.modifiers);
-                        keys.get_xkb_binding(&proxy, combo.keysym, mods, qh, action.clone())
+                        let bound = Bound {
+                            action: action.clone(),
+                            when_locked: combo.is_media_key(),
+                        };
+                        keys.get_xkb_binding(&proxy, combo.keysym, mods, qh, bound)
                     })
                     .collect();
                 let pointer_bindings = [
@@ -1055,7 +1123,8 @@ impl Dispatch<RiverWindowManagerV1, ()> for App {
                     told_focus: None,
                 });
             }
-            Event::SessionLocked | Event::SessionUnlocked => {}
+            Event::SessionLocked => app.lock(),
+            Event::SessionUnlocked => app.unlock(),
         }
     }
 
@@ -1236,17 +1305,21 @@ impl Dispatch<RiverLayerShellSeatV1, ()> for App {
     }
 }
 
-impl Dispatch<RiverXkbBindingV1, Action> for App {
+impl Dispatch<RiverXkbBindingV1, Bound> for App {
     fn event(
         app: &mut Self,
         _: &RiverXkbBindingV1,
         event: river_xkb_binding_v1::Event,
-        action: &Action,
+        Bound {
+            action,
+            when_locked,
+        }: &Bound,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         use river_xkb_binding_v1::Event;
         match event {
+            Event::Pressed if app.locked && !when_locked => {}
             Event::Pressed => app.inputs.push(Input::Pressed(action.clone())),
             Event::Released => app.inputs.push(Input::Released(action.clone())),
             Event::StopRepeat => {}
@@ -1283,7 +1356,9 @@ impl Dispatch<RiverPointerBindingV1, PointerVerb> for App {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let river_pointer_binding_v1::Event::Pressed = event {
+        if let river_pointer_binding_v1::Event::Pressed = event
+            && !app.locked
+        {
             app.inputs.push(Input::Grab(*verb));
         }
     }

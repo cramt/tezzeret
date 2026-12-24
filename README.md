@@ -18,7 +18,9 @@ a test fails if one is missing. Quirks are copied, not fixed.
 
 ## Running it
 
-Needs river 0.5 or newer.
+Needs river 0.5 or newer. Panels that speak `ext-workspace-v1` (Noctalia, waybar,
+Quickshell) show the workspaces and switch between them, but only on river 0.6,
+which isn't out yet: `nix build .#river` is its main branch.
 
 ```sh
 river -c tezzeret
@@ -43,20 +45,21 @@ wrong with yours. The shortcuts are COSMIC's:
 | Super + drag | move; the middle of a window stacks, its sides split |
 | Super + right drag | resize |
 
+On a locked screen only the media keys (`XF86…`) do anything.
+
 ## What COSMIC has and this doesn't
 
 - Animations.
 - Minimizing.
 - Swapping (Super+X) with a window on another monitor.
 - Snapping floating windows to halves with Super+Shift+arrows.
-- Telling panels which workspaces there are.
 - Dragging the gap between two windows (Super + right drag does it).
 
 ## Developing
 
 ```sh
 cargo test        # the rules
-dev/e2e.sh        # a real, headless river, real key presses and drags
+dev/e2e.sh        # a real, headless river: key presses, drags, a panel, a lock screen
 nix flake check   # all of it
 ```
 

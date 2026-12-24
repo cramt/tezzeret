@@ -25,7 +25,18 @@ pub struct WindowId(pub u32);
 pub struct MonitorId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct WorkspaceId(u32);
+pub struct WorkspaceId(u32);
+
+/// A workspace the way a panel shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceInfo {
+    pub id: WorkspaceId,
+    pub monitor: MonitorId,
+    /// Its place on that monitor, counted from 0.
+    pub index: u32,
+    /// The one its monitor is showing.
+    pub active: bool,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Settings {
@@ -1335,6 +1346,37 @@ impl Desk {
             let f = ws.floating.remove(at);
             self.monitors[m].active_mut().float(f.id, f.place);
             self.current = m;
+        }
+    }
+
+    // Panels
+
+    /// Monitor by monitor, in order.
+    pub fn workspaces(&self) -> Vec<WorkspaceInfo> {
+        let of = |m: &Monitor| {
+            let (monitor, active) = (m.id, m.active().id);
+            (0..)
+                .zip(&m.workspaces)
+                .map(|(index, ws)| WorkspaceInfo {
+                    id: ws.id,
+                    monitor,
+                    index,
+                    active: ws.id == active,
+                })
+                .collect::<Vec<_>>()
+        };
+        self.monitors.iter().flat_map(of).collect()
+    }
+
+    /// Clicked in a panel.
+    pub fn activate_workspace(&mut self, id: WorkspaceId) {
+        if matches!(self.mode, Mode::Normal)
+            && let Some((m, i)) = self.locate_workspace(id)
+        {
+            self.wandered = None;
+            self.current = m;
+            self.monitors[m].active = i;
+            self.tidy();
         }
     }
 

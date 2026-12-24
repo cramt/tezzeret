@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs tezzeret in a headless river with two 1280x720 outputs, opens terminals,
 # presses real keys and drags with a real pointer, and checks where every
-# window ends up. Needs river, foot and grim (`nix develop`).
+# window ends up. Needs river, foot, grim and wlr-randr (`nix develop`).
+# River 0.5 can't tell panels about workspaces, so there those checks are skipped.
 #
 # dev/e2e.sh [DIR]   screenshots and logs go to DIR
 set -euo pipefail
@@ -10,8 +11,10 @@ cd "$(dirname "$0")/.."
 if [ -z "${TEZZERET_BIN:-}" ]; then
   cargo build --quiet --all-targets
   TEZZERET_BIN=target/debug/tezzeret POKE_BIN=target/debug/examples/poke
+  PANEL_BIN=target/debug/examples/panel LOCKER_BIN=target/debug/examples/locker
 fi
 TEZZERET_BIN=$(realpath "$TEZZERET_BIN") POKE_BIN=$(realpath "$POKE_BIN")
+PANEL_BIN=$(realpath "$PANEL_BIN") LOCKER_BIN=$(realpath "$LOCKER_BIN")
 out=$(realpath -m "${1:-$(mktemp -d)}")
 mkdir -p "$out"
 
@@ -46,6 +49,7 @@ poke() { timeout 30 "$POKE_BIN" "$@"; }
 
 scene() { grep -o 'scene: .*' "$out/tezzeret.log" | tail -1 | cut -c8-; }
 
+# HEADLESS-2 is the one on the left.
 passed=0
 # expect NAME SCENE: waits for the last logged scene to be this one.
 expect() {
@@ -60,6 +64,39 @@ expect() {
   done
   printf 'FAIL  %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$(scene)"
   tail -5 "$out/tezzeret.log" | grep -v DEBUG || true
+  exit 1
+}
+case $(river -version) in
+  0.5.*) workspaces=false ;;
+  *) workspaces=true ;;
+esac
+# panel NAME WORKSPACES: the same for what a panel gets to see.
+panel() {
+  $workspaces || return 0
+  local got
+  for _ in $(seq 50); do
+    got=$("$PANEL_BIN")
+    if [ "$got" = "$2" ]; then
+      passed=$((passed + 1))
+      echo "ok    $1"
+      return
+    fi
+    sleep 0.1
+  done
+  printf 'FAIL  %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$got"
+  exit 1
+}
+# until_ok NAME COMMAND...
+until_ok() {
+  for _ in $(seq 50); do
+    if "${@:2}"; then
+      passed=$((passed + 1))
+      echo "ok    $1"
+      return
+    fi
+    sleep 0.1
+  done
+  echo "FAIL  $1"
   exit 1
 }
 term() {
@@ -150,6 +187,14 @@ key Super Shift Down
 expect "below first" "A* 0,360 1280x360 | $R | D 0,0 1280x360 | focus A"
 key Super Shift Down
 expect "then to the next workspace" "A* 0,0 1280x720 | $R | focus A"
+panel "panels see it" "HEADLESS-1: [1] 2 | HEADLESS-2: 1 [2] 3"
+if $workspaces; then
+  "$PANEL_BIN" HEADLESS-2 3
+  expect "clicking an empty workspace in one" "$R | focus nothing"
+  panel "which is the one now" "HEADLESS-1: [1] 2 | HEADLESS-2: 1 2 [3]"
+  "$PANEL_BIN" HEADLESS-2 2
+  expect "and back again" "A* 0,0 1280x720 | $R | focus A"
+fi
 key Super Up
 expect "and look back" "$R | D* 0,0 1280x720 | focus D"
 key Super q
@@ -158,6 +203,37 @@ key Super Down
 expect "empty workspaces go away" "A* 0,0 1280x720 | $R | focus A"
 key Super Up
 expect "nothing left above" "A* 0,0 1280x720 | $R | focus A"
+panel "panels lost it too" "HEADLESS-1: [1] 2 | HEADLESS-2: [1] 2"
+
+# Writes down what is typed into it.
+foot --config=/dev/null -T E sh -c "while read -r line; do echo \"\$line\" >>$run/typed; done" \
+  </dev/null >/dev/null 2>&1 &
+pids+=($!)
+expect "somewhere to type" "A 0,0 640x720 | $R | E* 640,0 640x720 | focus E"
+# The keyboard is plugged in for each poke, and apps take a moment to notice.
+enter() { poke sleep 300 tap "$1" tap Return; }
+typed() { [ "$(cat "$run/typed" 2>/dev/null)" = "$1" ]; }
+enter s
+until_ok "typing" typed s
+coproc LOCKER { exec "$LOCKER_BIN"; }
+read -r _ <&"${LOCKER[0]}" # "locked"
+key Super g
+key Super q
+enter x
+locker=$LOCKER_PID
+exec {LOCKER[1]}>&-
+wait "$locker"
+expect "shortcuts do nothing on a locked screen" "A 0,0 640x720 | $R | E* 640,0 640x720 | focus E"
+enter t
+until_ok "typing after unlocking" typed $'s\nt'
+
+wlr-randr --output HEADLESS-1 --off
+expect "windows survive their monitor" "A 0,0 640x720 | E* 640,0 640x720 | focus E"
+panel "and so does their workspace" "HEADLESS-2: [1] 2 3"
+key Super 2
+expect "over here" "C*[B C] 0,24 1280x696 | focus C"
+wlr-randr --output HEADLESS-1 --on
+panel "a monitor comes back" "HEADLESS-1: [1] | HEADLESS-2: 1 [2] 3"
 
 if grep -v DEBUG "$out/tezzeret.log" | grep -E 'WARN|ERROR|panicked'; then exit 1; fi
 echo "$passed checks passed, screenshots in $out"

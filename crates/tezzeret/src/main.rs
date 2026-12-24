@@ -3,9 +3,11 @@
 mod action;
 mod config;
 mod desk;
+mod input;
 mod paint;
 mod river;
 mod wm;
+mod workspaces;
 
 use std::path::PathBuf;
 
