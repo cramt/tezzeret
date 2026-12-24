@@ -1,0 +1,32 @@
+# ~/.config/oxbow/config.toml. Everything is optional; these are the defaults,
+# except for the startup programs and the bindings.
+
+gaps = { outer = 0, inner = 8 }
+
+# Workspaces are above and below each other, monitors left and right.
+# "horizontal" is the other way round.
+workspace_layout = "vertical"
+
+focus_follows_pointer = false
+pointer_follows_focus = false
+
+startup = ["waybar"]
+
+[theme]
+accent = "#63d0df"
+background = "#1b1b1b"
+foreground = "#e7e7e7"
+font = "sans-serif"
+font_size = 13.0
+active_hint = 3
+
+# These come on top of COSMIC's own shortcuts. "" removes one.
+[bindings]
+"Super+t" = "spawn ghostty"
+"Super+slash" = "spawn fuzzel"
+"XF86AudioMute" = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+# focus left|right|up|down|out|in      move left|right|up|down
+# workspace N|last|next|previous       move-to-workspace N|last|next|previous
+# output DIRECTION                     move-to-output DIRECTION
+# toggle-orientation  toggle-stacking  toggle-tiling  toggle-floating
+# swap  resize outwards|inwards  maximize  fullscreen  close  exit  spawn CMD

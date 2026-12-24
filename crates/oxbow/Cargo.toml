@@ -10,4 +10,21 @@ description = "A river window manager that tiles like COSMIC"
 workspace = true
 
 [dependencies]
+anyhow = "1"
+bitflags = "2"
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
 cosmic-tree = { path = "../cosmic-tree" }
+rustix = { version = "1", features = ["event", "fs"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-scanner = "0.31"
+xkeysym = "0.2"
+
+[dev-dependencies]
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

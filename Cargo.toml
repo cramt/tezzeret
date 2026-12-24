@@ -9,7 +9,7 @@ license = "GPL-3.0-only"
 repository = "https://github.com/cramt/oxbow"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 
 [profile.release]
 lto = "thin"

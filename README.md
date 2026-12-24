@@ -1,0 +1,64 @@
+# oxbow
+
+COSMIC's tiling, as a window manager for [river](https://codeberg.org/river/river).
+
+Two crates:
+
+- **`crates/cosmic-tree`** is the tiling itself: a tree of windows, what every
+  key and drop does to it, and where each window goes. No dependencies, no
+  Wayland, windows are any `Copy + Eq` type. Use it in another compositor, or
+  on another OS.
+- **`crates/oxbow`** is the window manager: monitors, workspaces, floating
+  windows, tab bars, and river's protocols.
+
+The behaviour comes from [`docs/cosmic-tiling-rules.md`](docs/cosmic-tiling-rules.md),
+the [Tessellate](https://github.com/AndyEveritt/tessellate) project's write-up
+of what cosmic-comp does. Every numbered case in it about tiling is a test, and
+a test fails if one is missing. Quirks are copied, not fixed.
+
+## Running it
+
+Needs river 0.5 or newer.
+
+```sh
+river -c oxbow
+```
+
+Keyboard layout comes from `XKB_DEFAULT_LAYOUT` and friends. For settings, see
+[`config.example.toml`](config.example.toml); `oxbow --check` tells you what is
+wrong with yours. The shortcuts are COSMIC's:
+
+| Keys | |
+| --- | --- |
+| Super + arrows / hjkl | focus |
+| Super + Shift + arrows | move, one step through the layout at a time |
+| Super + U / I | select the group around, and back in |
+| Super + S | stack / unstack |
+| Super + O | turn a row into a column |
+| Super + X, arrows, let go | swap |
+| Super + R (+ Shift), arrows | resize outwards (inwards) |
+| Super + G / Y | float this window / this whole workspace |
+| Super + M / F11 | maximize / fullscreen |
+| Super + 1…9, + Shift | go to workspace, take the window along |
+| Super + drag | move; the middle of a window stacks, its sides split |
+| Super + right drag | resize |
+
+## What COSMIC has and this doesn't
+
+- Animations.
+- Minimizing.
+- Swapping (Super+X) with a window on another monitor.
+- Snapping floating windows to halves with Super+Shift+arrows.
+- Telling panels which workspaces there are.
+- Dragging the gap between two windows (Super + right drag does it).
+
+## Developing
+
+```sh
+cargo test        # the rules
+dev/e2e.sh        # a real, headless river, real key presses and drags
+nix flake check   # all of it
+```
+
+GPL-3.0-only: the rules were read out of cosmic-comp, and their write-up is
+GPL-2.0-or-later.

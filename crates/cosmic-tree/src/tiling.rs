@@ -100,6 +100,12 @@ impl SplitDrag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Swap<W>(Focus<W>);
 
+impl<W: PartialEq> Swap<W> {
+    pub fn is_source(&self, focus: &Focus<W>) -> bool {
+        self.0 == *focus
+    }
+}
+
 fn min_length(axis: Axis) -> i32 {
     match axis {
         Axis::Row => 360,

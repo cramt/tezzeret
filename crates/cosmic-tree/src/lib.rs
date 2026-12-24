@@ -28,6 +28,8 @@
 //! What it does is cosmic-comp's behaviour as written down case by case in
 //! `docs/cosmic-tiling-rules.md`, quirks included.
 
+#![forbid(unsafe_code)]
+
 mod drag;
 mod geometry;
 mod tiling;
