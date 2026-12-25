@@ -1,6 +1,11 @@
 //! The lock screen. PAM checks the password; `Lock` is Amane's.
 
-use std::{fs, thread, time::Duration};
+use std::{
+    fs,
+    sync::{Mutex, MutexGuard, PoisonError},
+    thread,
+    time::Duration,
+};
 
 use amane::{
     Center, Color, Column, Image, LayerWindow, Lock, Monitor, Padding, Rectangle, Row, Service,
@@ -36,14 +41,67 @@ pub fn resume() {
     }
 }
 
-fn unlock(password: &str) {
-    Lock::unlock(password);
-    thread::spawn(|| {
-        while Lock::read().checking() {
-            thread::sleep(Duration::from_millis(50));
+/// Amane ignores a password that comes while another is being checked, and PAM
+/// can take its time (a keyring starting up, the delay after a wrong one). So
+/// the newest one waits its turn instead of vanishing.
+#[derive(Debug, PartialEq, Eq)]
+enum Attempt {
+    Idle,
+    Checking { next: Option<String> },
+}
+
+impl Attempt {
+    /// The password to check now, if nothing else is being checked.
+    fn submit(&mut self, password: String) -> Option<String> {
+        match self {
+            Attempt::Idle => {
+                *self = Attempt::Checking { next: None };
+                Some(password)
+            }
+            Attempt::Checking { next } => {
+                *next = Some(password);
+                None
+            }
         }
-        if !Lock::read().failed() {
-            let _ = fs::remove_file(files::runtime_dir().join(MARKER));
+    }
+
+    /// The password to check after a wrong one.
+    fn after_failure(&mut self) -> Option<String> {
+        match std::mem::replace(self, Attempt::Idle) {
+            Attempt::Checking { next: Some(next) } => {
+                *self = Attempt::Checking { next: None };
+                Some(next)
+            }
+            _ => None,
+        }
+    }
+}
+
+static ATTEMPT: Mutex<Attempt> = Mutex::new(Attempt::Idle);
+
+fn attempt() -> MutexGuard<'static, Attempt> {
+    ATTEMPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn unlock(password: String) {
+    let Some(mut password) = attempt().submit(password) else {
+        return;
+    };
+    thread::spawn(move || {
+        loop {
+            Lock::unlock(&password);
+            while Lock::read().checking() {
+                thread::sleep(Duration::from_millis(50));
+            }
+            if !Lock::read().failed() {
+                *attempt() = Attempt::Idle;
+                let _ = fs::remove_file(files::runtime_dir().join(MARKER));
+                return;
+            }
+            let Some(next) = attempt().after_failure() else {
+                return;
+            };
+            password = next;
         }
     });
 }
@@ -89,7 +147,7 @@ pub fn view(_: &Monitor) -> LayerWindow {
                     .color(theme.text.0)
                     .on_submit(|password| {
                         if !password.is_empty() {
-                            unlock(&password);
+                            unlock(password);
                             TextInput::set_text(PASSWORD, "");
                         }
                     }),
@@ -134,4 +192,20 @@ pub fn view(_: &Monitor) -> LayerWindow {
             ),
             None => back.child(shade),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Attempt;
+
+    #[test]
+    fn a_password_typed_during_a_check_is_tried_next() {
+        let mut attempt = Attempt::Idle;
+        assert_eq!(attempt.submit("wrong".into()), Some("wrong".into()));
+        assert_eq!(attempt.submit("typo".into()), None);
+        assert_eq!(attempt.submit("right".into()), None);
+        assert_eq!(attempt.after_failure(), Some("right".into()));
+        assert_eq!(attempt.after_failure(), None);
+        assert_eq!(attempt, Attempt::Idle);
+    }
 }
