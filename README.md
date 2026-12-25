@@ -53,7 +53,8 @@ On a locked screen only the media keys (`XF86…`) do anything.
 
 ## What COSMIC has and this doesn't
 
-- Animations.
+- Animations for opening and closing windows and switching workspaces. Windows
+  do slide into place (`animation_ms`, 200 by default, 0 for none).
 - Minimizing.
 - Swapping (Super+X) with a window on another monitor.
 - Snapping floating windows to halves with Super+Shift+arrows.

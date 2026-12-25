@@ -10,6 +10,9 @@ workspace_layout = "vertical"
 focus_follows_pointer = false
 pointer_follows_focus = false
 
+# How long windows take to slide into place. 0 turns it off.
+animation_ms = 200
+
 startup = ["waybar"]
 
 # Left alone unless set.

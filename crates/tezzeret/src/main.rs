@@ -1,6 +1,7 @@
 //! A window manager for river that tiles like COSMIC does.
 
 mod action;
+mod anim;
 mod config;
 mod desk;
 mod input;
