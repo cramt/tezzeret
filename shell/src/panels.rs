@@ -3,8 +3,9 @@
 //! bar, so a click anywhere else closes what's open.
 
 use amane::{
-    Apps, Canvas, Center, Color, Column, Full, Image, Key, Keyboard, Layer, LayerWindow, Monitor,
-    Padding, Path, Rectangle, Row, Service, Shape, Start, TextInput, Widget, children, shapes,
+    Apps, Canvas, Center, Color, Column, DesktopApp, Full, Image, Key, Keyboard, Layer,
+    LayerWindow, Monitor, Padding, Path, Rectangle, Row, Service, Shape, Start, TextInput, Widget,
+    children, shapes,
 };
 
 use emojis::Emoji;
@@ -113,7 +114,7 @@ fn pressed(panel: Panel, key: Key) {
     let query = Panels::read().query.clone();
     match panel {
         Panel::Launcher => {
-            let len = apps::matching(Apps::read().list(), &query).len();
+            let len = found(Apps::read().list(), &query).len();
             walk(key, 1, len, ROWS);
         }
         Panel::Clipboard => walk(key, 1, clips(&query).len(), CLIPS),
@@ -189,27 +190,72 @@ fn launch_picked() {
         let panels = Panels::read();
         (panels.query.clone(), panels.list)
     };
-    let app = {
+    let picked = {
         let apps = Apps::read();
-        let found = apps::matching(apps.list(), &query);
-        found
-            .get(list.picked(found.len()))
-            .map(|app| (*app).clone())
+        let found = found(apps.list(), &query);
+        match found.get(list.picked(found.len())) {
+            Some(Found::App(app)) => Some(Found::App((*app).clone())),
+            Some(Found::Session(action)) => Some(Found::Session(*action)),
+            None => None,
+        }
     };
-    if let Some(app) = app {
-        apps::launch(app);
-        Panels::close();
+    match picked {
+        Some(Found::App(app)) => {
+            apps::launch(app);
+            Panels::close();
+        }
+        Some(Found::Session(action)) => action.run(),
+        None => {}
     }
+}
+
+/// What the launcher lists.
+enum Found<A> {
+    App(A),
+    Session(Session),
+}
+
+/// The apps, and above them the session's own actions once three letters of
+/// one are typed: "log" for logging out, without reaching for the mouse.
+fn found<'a>(apps: &'a [DesktopApp], query: &str) -> Vec<Found<&'a DesktopApp>> {
+    let query = query.trim().to_lowercase();
+    let actions = SESSION
+        .into_iter()
+        .filter(|action| query.len() >= 3 && action.words().iter().any(|w| w.starts_with(&query)))
+        .map(Found::Session);
+    actions
+        .chain(apps::matching(apps, &query).into_iter().map(Found::App))
+        .collect()
 }
 
 fn launcher(panels: &Panels, fade: f32) -> Rectangle {
     let icons = Icons::read();
     let apps = Apps::read();
-    let found = apps::matching(apps.list(), &panels.query);
+    let found = found(apps.list(), &panels.query);
     let picked = panels.list.picked(found.len());
     let mut rows: Children = Vec::new();
     for at in panels.list.visible(found.len(), ROWS) {
-        let app = found[at];
+        let app = match &found[at] {
+            Found::App(app) => *app,
+            Found::Session(action) => {
+                let action = *action;
+                let (symbol, name) = action.look();
+                let color = if at == picked {
+                    theme().on_accent.0
+                } else {
+                    theme().text.0
+                };
+                rows.push(Box::new(ui::row(
+                    &format!("app-{at}"),
+                    716.0,
+                    at == picked,
+                    ui::icon(symbol, 28.0, color),
+                    (name, Some("Session")),
+                    move |_| action.run(),
+                )));
+                continue;
+            }
+        };
         let lead = ui::picture(
             app.icon().and_then(|i| icons.find(i)).as_deref(),
             36.0,
@@ -473,6 +519,17 @@ impl Session {
         }
     }
 
+    /// What finds it in the launcher.
+    fn words(self) -> &'static [&'static str] {
+        match self {
+            Self::Lock => &["lock"],
+            Self::Suspend => &["suspend", "sleep"],
+            Self::Logout => &["log out", "logout", "sign out", "exit"],
+            Self::Reboot => &["reboot", "restart"],
+            Self::Shutdown => &["shut down", "shutdown", "power off", "poweroff"],
+        }
+    }
+
     fn run(self) {
         Panels::close();
         let commands = &config().commands;
@@ -612,4 +669,30 @@ fn tray_menu(fade: f32) -> Rectangle {
         .child(Column::new(lines));
     // Next to the bar, off the bottom edge.
     ui::space(WIDTH + 20.0, height + 20.0).child(menu.translate(6.0, 0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actions(query: &str) -> Vec<&'static str> {
+        found(&[], query)
+            .into_iter()
+            .filter_map(|f| match f {
+                Found::Session(action) => Some(action.look().1),
+                Found::App(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_launcher_finds_logging_out() {
+        assert_eq!(actions("log"), ["Log out"]);
+        assert_eq!(actions("Logout"), ["Log out"]);
+        assert_eq!(actions("shut"), ["Shut down"]);
+        assert_eq!(actions("res"), ["Reboot"]);
+        // Too short to mean it: "s" is for apps.
+        assert!(actions("lo").is_empty());
+        assert!(actions("").is_empty());
+    }
 }
