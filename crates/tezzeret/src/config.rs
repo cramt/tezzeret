@@ -186,6 +186,8 @@ struct File {
     workspace_layout: WorkspaceLayout,
     focus_follows_pointer: bool,
     pointer_follows_focus: bool,
+    /// How long windows take to slide into place. 0 is no sliding.
+    animation_ms: u16,
     startup: Vec<String>,
     input: InputSettings,
     /// On top of the defaults. An empty string takes one away, and `Super`
@@ -201,6 +203,7 @@ impl Default for File {
             workspace_layout: WorkspaceLayout::Vertical,
             focus_follows_pointer: false,
             pointer_follows_focus: false,
+            animation_ms: 200,
             startup: Vec::new(),
             input: InputSettings::default(),
             bindings: BTreeMap::new(),
@@ -214,6 +217,7 @@ pub struct Config {
     pub theme: Theme,
     pub focus_follows_pointer: bool,
     pub pointer_follows_focus: bool,
+    pub animation: std::time::Duration,
     pub startup: Vec<String>,
     pub input: InputSettings,
     pub bindings: BTreeMap<KeyCombo, Action>,
@@ -286,6 +290,7 @@ impl Config {
             },
             theme: file.theme,
             focus_follows_pointer: file.focus_follows_pointer,
+            animation: std::time::Duration::from_millis(file.animation_ms.into()),
             pointer_follows_focus: file.pointer_follows_focus,
             startup: file.startup,
             input: file.input,

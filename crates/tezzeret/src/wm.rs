@@ -32,6 +32,7 @@ use wayland_protocols::wp::{
 
 use crate::{
     action::Action,
+    anim::{Aim, Tweens},
     config::Config,
     desk::{
         CoverKind, Desk, Effect, Hints, MonitorId, Outline, Placed, Scene, Show, TabBar, WindowId,
@@ -68,6 +69,8 @@ const REPEAT_DELAY: Duration = Duration::from_millis(300);
 const REPEAT_EVERY: Duration = Duration::from_millis(33);
 /// How far a pressed tab has to be pulled before it comes out of its bar.
 const TAB_PULL: f64 = 8.0;
+/// How often a sliding window moves: once a refresh at 240 Hz.
+const FRAME: Duration = Duration::from_micros(4_167);
 
 /// What [`App::manage`] has to get through, in the order it happened.
 #[derive(Debug)]
@@ -239,6 +242,8 @@ pub struct App {
     next_id: u32,
     started: Instant,
     next_repeat: Option<Instant>,
+    tweens: Tweens,
+    next_frame: Option<Instant>,
     pub done: bool,
 }
 
@@ -246,6 +251,7 @@ impl App {
     pub fn new(config: Config) -> Self {
         Self {
             desk: Desk::new(config.settings),
+            tweens: Tweens::new(config.animation),
             painter: Painter::new(config.theme.clone()),
             config,
             globals: Globals::default(),
@@ -264,6 +270,7 @@ impl App {
             next_id: 0,
             started: Instant::now(),
             next_repeat: None,
+            next_frame: None,
             done: false,
         }
     }
@@ -311,7 +318,10 @@ impl App {
 
     /// How long the main loop may sleep.
     pub fn timeout(&self) -> Option<Duration> {
-        self.next_repeat
+        [self.next_repeat, self.next_frame]
+            .into_iter()
+            .flatten()
+            .min()
             .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
@@ -319,6 +329,14 @@ impl App {
         if self.next_repeat.is_some_and(|at| at <= Instant::now()) {
             self.next_repeat = Some(Instant::now() + REPEAT_EVERY);
             self.inputs.push(Input::Repeat);
+            self.nudge();
+        }
+        // The manage sequence asked for sets up the next one.
+        if self
+            .next_frame
+            .take_if(|at| *at <= Instant::now())
+            .is_some()
+        {
             self.nudge();
         }
     }
@@ -345,6 +363,26 @@ impl App {
         };
 
         let scene = self.desk.scene();
+        let now = Instant::now();
+        let jump = self.desk.uses_pointer();
+        self.tweens.aim(
+            scene.windows.iter().filter_map(|p| {
+                let (rect, jump) = match &p.show {
+                    Show::Tiled { rect, .. }
+                    | Show::Preview { rect, .. }
+                    | Show::Floating { rect }
+                    | Show::Maximized { rect } => (*rect, jump),
+                    Show::Carried { rect } => (*rect, true),
+                    Show::Fullscreen { .. } | Show::Unsized => return None,
+                };
+                Some(Aim {
+                    id: p.id,
+                    rect,
+                    jump,
+                })
+            }),
+            now,
+        );
         if self.last_scene != scene {
             debug!(
                 "scene: {}",
@@ -355,7 +393,8 @@ impl App {
             );
             self.last_scene = scene.clone();
         }
-        self.manage_windows(&scene);
+        self.manage_windows(&scene, now);
+        self.next_frame = self.tweens.any_moving(now).then(|| now + FRAME);
         self.manage_seat(&scene, by_key, focus_before);
         self.manage_workspaces(qh);
         if let Some(wm) = &self.globals.wm {
@@ -566,7 +605,7 @@ impl App {
         }
     }
 
-    fn manage_windows(&mut self, scene: &Scene) {
+    fn manage_windows(&mut self, scene: &Scene, now: Instant) {
         for Placed { id, show, .. } in &scene.windows {
             let Some(w) = self.windows.get_mut(id) else {
                 continue;
@@ -623,6 +662,14 @@ impl App {
                 }
                 Show::Unsized => (0, 0),
                 Show::Carried { .. } | Show::Fullscreen { .. } => continue,
+            };
+            // Sliding, it is cropped down to size and not left too small:
+            // apps only get smaller once it's there.
+            let size = match w.told.size {
+                Some(told) if self.tweens.is_moving(*id, now) => {
+                    (size.0.max(told.0), size.1.max(told.1))
+                }
+                _ => size,
             };
             if w.told.size != Some(size) {
                 w.proxy.propose_dimensions(size.0, size.1);
@@ -797,9 +844,10 @@ impl App {
             w.proxy
                 .set_content_clip_box(0, 0, shown, rect.h.min(height));
         } else {
-            w.node.set_position(rect.x, rect.y);
-            if width > rect.w || height > rect.h {
-                w.proxy.set_content_clip_box(0, 0, rect.w, rect.h);
+            let drawn = self.tweens.at(placed.id, Instant::now()).unwrap_or(rect);
+            w.node.set_position(drawn.x, drawn.y);
+            if width > drawn.w || height > drawn.h {
+                w.proxy.set_content_clip_box(0, 0, drawn.w, drawn.h);
             } else {
                 w.proxy.set_content_clip_box(0, 0, 0, 0);
             }
