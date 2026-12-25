@@ -32,7 +32,7 @@ use wayland_protocols::wp::{
 
 use crate::{
     action::Action,
-    anim::{Aim, Tweens},
+    anim::{Aim, Slide, Tweens},
     config::Config,
     desk::{
         CoverKind, Desk, Effect, Hints, MonitorId, Outline, Placed, Scene, Show, TabBar, WindowId,
@@ -243,6 +243,12 @@ pub struct App {
     started: Instant,
     next_repeat: Option<Instant>,
     tweens: Tweens,
+    /// Monitors switching workspace.
+    slides: HashMap<MonitorId, Slide>,
+    /// What each monitor showed at the last manage sequence, and where.
+    shown_workspace: HashMap<MonitorId, (WorkspaceId, u32)>,
+    /// Where each window was last drawn, for sliding it away.
+    drawn: HashMap<WindowId, Rect>,
     next_frame: Option<Instant>,
     pub done: bool,
 }
@@ -270,6 +276,9 @@ impl App {
             next_id: 0,
             started: Instant::now(),
             next_repeat: None,
+            slides: HashMap::new(),
+            shown_workspace: HashMap::new(),
+            drawn: HashMap::new(),
             next_frame: None,
             done: false,
         }
@@ -393,12 +402,60 @@ impl App {
             );
             self.last_scene = scene.clone();
         }
+        self.start_slides(&scene, now);
         self.manage_windows(&scene, now);
-        self.next_frame = self.tweens.any_moving(now).then(|| now + FRAME);
+        self.next_frame =
+            (self.tweens.any_moving(now) || !self.slides.is_empty()).then(|| now + FRAME);
         self.manage_seat(&scene, by_key, focus_before);
         self.manage_workspaces(qh);
         if let Some(wm) = &self.globals.wm {
             wm.manage_finish();
+        }
+    }
+
+    fn start_slides(&mut self, scene: &Scene, now: Instant) {
+        self.slides.retain(|_, s| !s.is_done(now));
+        let length = self.config.animation;
+        let axis = self.config.settings.workspace_axis;
+        for info in self.desk.workspaces().into_iter().filter(|w| w.active) {
+            let was = self
+                .shown_workspace
+                .insert(info.monitor, (info.id, info.index));
+            let Some((was, was_index)) = was else {
+                continue;
+            };
+            if was == info.id || length.is_zero() {
+                continue;
+            }
+            let monitor = self
+                .outputs
+                .iter()
+                .find(|o| o.id == info.monitor)
+                .and_then(|o| {
+                    Some(Rect::new(
+                        o.position?.0,
+                        o.position?.1,
+                        o.size?.0,
+                        o.size?.1,
+                    ))
+                });
+            let Some(monitor) = monitor else { continue };
+            let in_scene = |id: &WindowId| scene.windows.iter().any(|p| p.id == *id);
+            let mut slide = Slide::new(
+                monitor,
+                axis,
+                info.index > was_index,
+                Vec::new(),
+                now,
+                length,
+            );
+            slide.leaving = self
+                .drawn
+                .iter()
+                .filter(|(id, r)| !in_scene(id) && slide.holds(**r))
+                .map(|(id, r)| (*id, *r))
+                .collect();
+            self.slides.insert(info.monitor, slide);
         }
     }
 
@@ -776,9 +833,27 @@ impl App {
 
     fn render(&mut self, qh: &QueueHandle<Self>) {
         let scene = self.desk.scene();
+        let now = Instant::now();
+        let mut leaving = HashMap::new();
+        for slide in self.slides.values() {
+            for (id, r) in &slide.leaving {
+                leaving.insert(*id, (slide.going(*r, now), slide.monitor));
+            }
+        }
         for (id, w) in &mut self.windows {
-            if !scene.windows.iter().any(|p| p.id == *id) {
-                w.proxy.hide();
+            if scene.windows.iter().any(|p| p.id == *id) {
+                continue;
+            }
+            match leaving.get(id) {
+                Some((r, monitor)) => {
+                    w.proxy.show();
+                    w.node.set_position(r.x, r.y);
+                    clip_to(&w.proxy, *r, *monitor);
+                }
+                None => {
+                    w.proxy.hide();
+                    self.drawn.remove(id);
+                }
             }
         }
         for placed in &scene.windows {
@@ -844,7 +919,16 @@ impl App {
             w.proxy
                 .set_content_clip_box(0, 0, shown, rect.h.min(height));
         } else {
-            let drawn = self.tweens.at(placed.id, Instant::now()).unwrap_or(rect);
+            let now = Instant::now();
+            let mut drawn = self.tweens.at(placed.id, now).unwrap_or(rect);
+            match self.slides.values().find(|s| s.holds(rect)) {
+                Some(slide) => {
+                    drawn = slide.coming(drawn, now);
+                    clip_to(&w.proxy, drawn, slide.monitor);
+                }
+                None => w.proxy.set_clip_box(0, 0, 0, 0),
+            }
+            self.drawn.insert(placed.id, drawn);
             w.node.set_position(drawn.x, drawn.y);
             if width > drawn.w || height > drawn.h {
                 w.proxy.set_content_clip_box(0, 0, drawn.w, drawn.h);
@@ -1041,6 +1125,19 @@ const ALL_EDGES: Edges = Edges::Top
     .union(Edges::Bottom)
     .union(Edges::Left)
     .union(Edges::Right);
+
+/// Keeps a sliding window, borders and tab bar included, off the monitors next
+/// door.
+fn clip_to(window: &RiverWindowV1, at: Rect, monitor: Rect) {
+    // The box is the window's own, and borders and tabs stick out of it.
+    const OUTSIDE: i32 = 64;
+    let x = monitor.x.max(at.x - OUTSIDE) - at.x;
+    let y = monitor.y.max(at.y - OUTSIDE) - at.y;
+    let right = monitor.right().min(at.right() + OUTSIDE) - at.x;
+    let bottom = monitor.bottom().min(at.bottom() + OUTSIDE) - at.y;
+    // Nothing of it on the monitor: a 1x1 corner, since 0 would show it all.
+    window.set_clip_box(x, y, (right - x).max(1), (bottom - y).max(1));
+}
 
 fn spawn(command: &str) {
     let child = Command::new("/bin/sh")

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cosmic_tree::Rect;
+use cosmic_tree::{Axis, Point, Rect};
 
 use crate::desk::WindowId;
 
@@ -110,9 +110,99 @@ impl Tweens {
     }
 }
 
+/// A monitor going from one workspace to the next: the one it showed moves
+/// out along the workspace axis, the new one comes in behind it.
+#[derive(Debug, Clone)]
+pub struct Slide {
+    pub monitor: Rect,
+    axis: Axis,
+    /// The new workspace comes from further along the axis.
+    forwards: bool,
+    start: Instant,
+    length: Duration,
+    /// Still drawn while they go, where they were.
+    pub leaving: Vec<(WindowId, Rect)>,
+}
+
+impl Slide {
+    pub fn new(
+        monitor: Rect,
+        axis: Axis,
+        forwards: bool,
+        leaving: Vec<(WindowId, Rect)>,
+        now: Instant,
+        length: Duration,
+    ) -> Self {
+        Self {
+            monitor,
+            axis,
+            forwards,
+            start: now,
+            length,
+            leaving,
+        }
+    }
+
+    fn progress(&self, now: Instant) -> f64 {
+        if self.length.is_zero() {
+            return 1.0;
+        }
+        let t = now.saturating_duration_since(self.start).as_secs_f64() / self.length.as_secs_f64();
+        ease_out(t.min(1.0))
+    }
+
+    pub fn is_done(&self, now: Instant) -> bool {
+        self.progress(now) >= 1.0
+    }
+
+    pub fn holds(&self, r: Rect) -> bool {
+        self.monitor.contains(Point {
+            x: r.x + r.w / 2,
+            y: r.y + r.h / 2,
+        })
+    }
+
+    fn shift(&self, r: Rect, by: f64) -> Rect {
+        let sign = if self.forwards { 1.0 } else { -1.0 };
+        let d = (sign * by * f64::from(self.monitor.length(self.axis))).round() as i32;
+        match self.axis {
+            Axis::Column => Rect::new(r.x, r.y + d, r.w, r.h),
+            Axis::Row => Rect::new(r.x + d, r.y, r.w, r.h),
+        }
+    }
+
+    /// Where a window of the new workspace is drawn.
+    pub fn coming(&self, r: Rect, now: Instant) -> Rect {
+        self.shift(r, 1.0 - self.progress(now))
+    }
+
+    /// Where a window of the old workspace is drawn.
+    pub fn going(&self, r: Rect, now: Instant) -> Rect {
+        self.shift(r, -self.progress(now))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspaces_slide_past_each_other() {
+        let t0 = Instant::now();
+        let monitor = Rect::new(0, 0, 1000, 500);
+        let w = Rect::new(10, 10, 100, 100);
+        let s = Slide::new(monitor, Axis::Column, true, vec![], t0, 100 * MS);
+        // The new one starts a whole monitor further down, the old one where it was.
+        assert_eq!(s.coming(w, t0), Rect::new(10, 510, 100, 100));
+        assert_eq!(s.going(w, t0), w);
+        assert_eq!(s.coming(w, t0 + 100 * MS), w);
+        assert_eq!(s.going(w, t0 + 100 * MS), Rect::new(10, -490, 100, 100));
+        assert!(s.is_done(t0 + 100 * MS));
+
+        let back = Slide::new(monitor, Axis::Row, false, vec![], t0, 100 * MS);
+        assert_eq!(back.coming(w, t0), Rect::new(-990, 10, 100, 100));
+        assert!(back.holds(w) && !back.holds(Rect::new(1200, 0, 10, 10)));
+    }
 
     const MS: Duration = Duration::from_millis(1);
 
