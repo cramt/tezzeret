@@ -1,5 +1,7 @@
 //! The lock screen. PAM checks the password; `Lock` is Amane's.
 
+use std::{fs, thread, time::Duration};
+
 use amane::{
     Center, Color, Column, Image, LayerWindow, Lock, Monitor, Padding, Rectangle, Row, Service,
     Start, Text, TextInput, Weight, children,
@@ -7,6 +9,7 @@ use amane::{
 
 use crate::{
     config::{config, theme},
+    files,
     state::Clock,
     system::System,
     ui::{self, glyph},
@@ -17,7 +20,32 @@ const PASSWORD: &str = "password";
 pub fn start() {
     // Whatever was typed when it last locked.
     TextInput::set_text(PASSWORD, "");
+    if let Err(e) = files::write_private(MARKER, b"") {
+        eprintln!("can't note down the lock: {e}");
+    }
     Lock::start();
+}
+
+/// There while the session is locked. The compositor keeps it locked if the
+/// shell dies, and only a new lock screen gets anyone back in.
+const MARKER: &str = "locked";
+
+pub fn resume() {
+    if files::runtime_dir().join(MARKER).exists() {
+        start();
+    }
+}
+
+fn unlock(password: &str) {
+    Lock::unlock(password);
+    thread::spawn(|| {
+        while Lock::read().checking() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if !Lock::read().failed() {
+            let _ = fs::remove_file(files::runtime_dir().join(MARKER));
+        }
+    });
 }
 
 pub fn view(_: &Monitor) -> LayerWindow {
@@ -61,7 +89,7 @@ pub fn view(_: &Monitor) -> LayerWindow {
                     .color(theme.text.0)
                     .on_submit(|password| {
                         if !password.is_empty() {
-                            Lock::unlock(&password);
+                            unlock(&password);
                             TextInput::set_text(PASSWORD, "");
                         }
                     }),

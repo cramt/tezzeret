@@ -87,6 +87,7 @@ fn run() -> anyhow::Result<()> {
     for (name, handler) in COMMANDS {
         app = app.ipc(name, *handler);
     }
+    lock::resume();
     app.run();
     Ok(())
 }

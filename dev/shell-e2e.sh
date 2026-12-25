@@ -163,4 +163,23 @@ settle 2
 check "survives unplugging the mouse" kill -0 "$shell"
 check "and still answers" listening
 
+# Nothing but a lock screen can end a lock, so a new shell has to bring one.
+undrawn() { ! drawn; }
+msg toggle session
+settle 1
+msg lock
+settle
+grim "$out/lock.png"
+kill -KILL "$shell"
+check "a locked screen stays locked without the shell" undrawn
+"$SHELL_BIN" >"$out/shell2.log" 2>&1 &
+shell=$!
+pids+=("$shell")
+for _ in $(seq 240); do
+  drawn && break
+  sleep 0.5
+done
+check "and gets its lock screen back with it" drawn
+grim "$out/lock-again.png"
+
 echo "$passed checks passed"
