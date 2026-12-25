@@ -57,6 +57,7 @@ use crate::{
         river_xkb_bindings_seat_v1::{self, RiverXkbBindingsSeatV1},
         river_xkb_bindings_v1::RiverXkbBindingsV1,
     },
+    tap::SuperTap,
     workspaces::Workspaces,
 };
 
@@ -74,6 +75,10 @@ enum Input {
     Pressed(Action),
     Released(Action),
     Super(bool),
+    /// Shift, Ctrl or Alt went down or up.
+    OtherModifier,
+    /// A key that isn't a modifier, bound or not.
+    Typed,
     Repeat,
     Clicked(WindowId),
     Hovered(WindowId),
@@ -226,6 +231,7 @@ pub struct App {
     inputs: Vec<Input>,
     workspaces: Option<Workspaces>,
     locked: bool,
+    super_tap: SuperTap,
     /// Bottom to top, as river last heard it.
     order: Vec<WindowId>,
     /// Only for logging what changed.
@@ -252,6 +258,7 @@ impl App {
             inputs: Vec::new(),
             workspaces: None,
             locked: false,
+            super_tap: SuperTap::default(),
             order: Vec::new(),
             last_scene: Scene::default(),
             next_id: 0,
@@ -443,12 +450,21 @@ impl App {
             for b in &seat.pointer_bindings {
                 b.enable();
             }
-            seat.keys.modifiers_watch(Modifiers::Mod4);
+            // The others only to tell a tap of Super from Super+Shift.
+            seat.keys.modifiers_watch(
+                Modifiers::Mod4 | Modifiers::Shift | Modifiers::Ctrl | Modifiers::Mod1,
+            );
         }
     }
 
     fn handle(&mut self, input: Input) {
         let pointer = self.seat.as_ref().map(|s| s.pointer).unwrap_or_default();
+        if !matches!(
+            input,
+            Input::Super(_) | Input::Released(_) | Input::Repeat | Input::Hovered(_)
+        ) {
+            self.super_tap.spoil();
+        }
         match input {
             Input::Pressed(action) => {
                 if let Some(effect) = self.desk.pressed(&action) {
@@ -456,7 +472,11 @@ impl App {
                 }
             }
             Input::Released(action) => self.desk.released(&action),
-            Input::Super(down) => self.desk.modifiers_changed(down),
+            Input::Super(down) => {
+                self.desk.modifiers_changed(down);
+                self.super_changed(down);
+            }
+            Input::OtherModifier | Input::Typed => {}
             Input::Repeat => self.desk.repeat(),
             Input::Clicked(w) => {
                 if let Some(seat) = &mut self.seat
@@ -668,6 +688,27 @@ impl App {
 
     pub fn input_settings(&self) -> InputSettings {
         self.config.input
+    }
+
+    fn super_changed(&mut self, down: bool) {
+        let Some(seat) = &self.seat else { return };
+        // Older rivers don't say when a key nobody bound was pressed, so
+        // Super+anything would count.
+        if self.config.super_tap.is_none() || seat.proxy.version() < 7 {
+            return;
+        }
+        if down {
+            seat.proxy.notify_next_keyboard_input();
+        }
+        if self.super_tap.super_changed(down)
+            && !self.locked
+            && let Some(action) = self.config.super_tap.clone()
+        {
+            if let Some(effect) = self.desk.pressed(&action) {
+                self.perform(effect);
+            }
+            self.desk.released(&action);
+        }
     }
 
     /// Nothing held down survives it: river doesn't say when it is let go.
@@ -991,7 +1032,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
         // lack requests we rely on, so they count as missing.
         match interface.as_str() {
             "river_window_manager_v1" if version >= 5 => {
-                g.wm = Some(registry.bind(name, 5, qh, ()));
+                g.wm = Some(registry.bind(name, version.min(7), qh, ()));
             }
             "river_xkb_bindings_v1" if version >= 3 => {
                 g.keys = Some(registry.bind(name, 3, qh, ()));
@@ -1270,6 +1311,7 @@ impl Dispatch<RiverSeatV1, ()> for App {
             Event::WindowInteraction { .. } => app.inputs.extend(window.map(Input::Clicked)),
             Event::OpDelta { dx, dy } => app.inputs.push(Input::Dragged { dx, dy }),
             Event::OpRelease => app.inputs.push(Input::ButtonsUp),
+            Event::KeyboardInput => app.inputs.push(Input::Typed),
             Event::PointerPosition { x, y } => {
                 seat.pointer = Point { x, y };
                 for input in &mut app.inputs {
@@ -1337,12 +1379,17 @@ impl Dispatch<RiverXkbBindingsSeatV1, ()> for App {
         _: &QueueHandle<Self>,
     ) {
         if let river_xkb_bindings_seat_v1::Event::ModifiersUpdate {
+            old: WEnum::Value(old),
             new: WEnum::Value(new),
-            ..
         } = event
         {
-            let down = new.contains(Modifiers::Mod4);
-            app.inputs.push(Input::Super(down));
+            let changed = old ^ new;
+            if changed.intersects(Modifiers::Shift | Modifiers::Ctrl | Modifiers::Mod1) {
+                app.inputs.push(Input::OtherModifier);
+            }
+            if changed.contains(Modifiers::Mod4) {
+                app.inputs.push(Input::Super(new.contains(Modifiers::Mod4)));
+            }
         }
     }
 }

@@ -29,6 +29,8 @@ active_hint = 3
 [bindings]
 "Super+t" = "spawn ghostty"
 "Super+slash" = "spawn fuzzel"
+# Super pressed and let go on its own (river 0.6).
+"Super" = "spawn fuzzel"
 "XF86AudioMute" = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
 # focus left|right|up|down|out|in      move left|right|up|down
 # workspace N|last|next|previous       move-to-workspace N|last|next|previous

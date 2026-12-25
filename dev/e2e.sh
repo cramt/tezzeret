@@ -2,7 +2,8 @@
 # Runs tezzeret in a headless river with two 1280x720 outputs, opens terminals,
 # presses real keys and drags with a real pointer, and checks where every
 # window ends up. Needs river, foot, grim and wlr-randr (`nix develop`).
-# River 0.5 can't tell panels about workspaces, so there those checks are skipped.
+# River 0.5 can't tell panels about workspaces or that a key was typed, so there
+# those checks and the Super tap's are skipped.
 #
 # dev/e2e.sh [DIR]   screenshots and logs go to DIR
 set -euo pipefail
@@ -36,6 +37,7 @@ export RUST_LOG=tezzeret=debug NO_COLOR=1
 cat >"$run/config.toml" <<C
 gaps = { outer = 0, inner = 0 }
 theme.active_hint = 0
+bindings.Super = "spawn sh -c 'echo >>$run/taps'"
 C
 river -no-xwayland -c "exec $TEZZERET_BIN --config $run/config.toml 2>$out/tezzeret.log" 2>"$out/river.log" &
 pids+=($!)
@@ -70,6 +72,7 @@ case $(river -version) in
   0.5.*) workspaces=false ;;
   *) workspaces=true ;;
 esac
+newer=$workspaces
 # panel NAME WORKSPACES: the same for what a panel gets to see.
 panel() {
   $workspaces || return 0
@@ -112,6 +115,17 @@ key() { # key Super Shift Left
 poke move 100 100
 term A
 expect "one window" "A* 0,0 1280x720 | focus A"
+taps() { [ "$(cat "$run/taps" 2>/dev/null | wc -l)" = "$1" ]; }
+if $newer; then
+  key Super
+  until_ok "tapping Super" taps 1
+  # River ignores virtual keyboards when saying something was typed, so only
+  # the keys tezzeret sees itself can be checked here: a binding, a modifier.
+  key Super Shift Up
+  key Super Shift
+  key Super
+  until_ok "but not Super with something else" taps 2
+fi
 term B
 expect "two windows" "A 0,0 640x720 | B* 640,0 640x720 | focus B"
 term C
