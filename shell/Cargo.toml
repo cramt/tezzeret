@@ -6,7 +6,7 @@
 name = "tezzeret-shell"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "MIT"
 repository = "https://github.com/cramt/tezzeret"
 description = "Bar, launcher, control center, notifications and lock screen for tezzeret, drawn with Amane"
 
