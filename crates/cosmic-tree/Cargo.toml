@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "COSMIC's tiling behaviour as a pure data structure: no compositor, no dependencies"
+# GPL, unlike the crate (see the README).
+exclude = ["tests"]
 
 [lints]
 workspace = true
