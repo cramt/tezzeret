@@ -250,12 +250,28 @@ impl Monitor {
     /// Workspaces come and go as needed: exactly one empty one at the end,
     /// and no others except the one being looked at.
     fn tidy(&mut self, mut fresh: impl FnMut() -> Workspace) {
-        let active = self.active().id;
-        self.workspaces.retain(|w| !w.is_empty() || w.id == active);
-        if self.workspaces.last().is_none_or(|w| !w.is_empty()) {
+        let last = self.workspaces.len() - 1;
+        let looked_at = self.active().id;
+        // The old last one is kept if it will do, so that panels don't see it
+        // replaced by another.
+        let mut index = 0..;
+        let active = self.active;
+        self.workspaces.retain(|ws| {
+            let i = index.next();
+            !ws.is_empty() || i == Some(active) || i == Some(last)
+        });
+        if let [.., looked_at_too, end] = &self.workspaces[..]
+            && looked_at_too.is_empty()
+            && end.is_empty()
+        {
+            // One of the two is being looked at.
+            let spare = if end.id == looked_at { 2 } else { 1 };
+            self.workspaces.remove(self.workspaces.len() - spare);
+        }
+        if self.workspaces.last().is_none_or(|ws| !ws.is_empty()) {
             self.workspaces.push(fresh());
         }
-        self.active = self.index_of(active).unwrap_or(0);
+        self.active = self.index_of(looked_at).unwrap_or(0);
     }
 }
 
@@ -437,14 +453,16 @@ impl Desk {
     }
 
     fn tidy(&mut self) {
-        // A drag may have emptied the workspace it is still over.
+        // The drag may have emptied the workspace it is over, or be about to
+        // drop into it.
         if matches!(self.mode, Mode::Dragging { .. }) {
             return;
         }
+        let next = &mut self.next_workspace;
         for m in &mut self.monitors {
             m.tidy(|| {
-                self.next_workspace += 1;
-                Workspace::new(WorkspaceId(self.next_workspace))
+                *next += 1;
+                Workspace::new(WorkspaceId(*next))
             });
         }
     }
@@ -536,24 +554,22 @@ impl Desk {
     /// The nearest monitor that way that overlaps this one sideways.
     fn neighbour(&self, dir: Direction) -> Option<usize> {
         let from = self.monitors.get(self.current)?.rect;
+        let distance = |to: Rect| match dir {
+            Direction::Left => from.x - to.right(),
+            Direction::Right => to.x - from.right(),
+            Direction::Up => from.y - to.bottom(),
+            Direction::Down => to.y - from.bottom(),
+        };
+        let overlaps = |to: Rect| match dir.axis() {
+            Axis::Row => to.y < from.bottom() && from.y < to.bottom(),
+            Axis::Column => to.x < from.right() && from.x < to.right(),
+        };
         self.monitors
             .iter()
             .enumerate()
-            .filter(|(_, m)| match dir.axis() {
-                Axis::Row => m.rect.y < from.bottom() && m.rect.bottom() > from.y,
-                Axis::Column => m.rect.x < from.right() && m.rect.right() > from.x,
-            })
-            .filter_map(|(i, m)| {
-                let distance = match dir {
-                    Direction::Left => from.x - m.rect.x,
-                    Direction::Right => m.rect.x - from.x,
-                    Direction::Up => from.y - m.rect.y,
-                    Direction::Down => m.rect.y - from.y,
-                };
-                (distance > 0).then_some((distance, i))
-            })
-            .min()
-            .map(|(_, i)| i)
+            .filter(|(_, m)| distance(m.rect) >= 0 && overlaps(m.rect))
+            .min_by_key(|(_, m)| distance(m.rect))
+            .map(|(i, _)| i)
     }
 
     // Windows
@@ -741,18 +757,19 @@ impl Desk {
     }
 
     fn resize(&mut self, grow: Grow, dir: Direction, px: i32) {
-        if let Some((ws, frame)) = self.here()
-            && ws.cover.is_none()
-            && ws.layer() == Layer::Tiles
-        {
-            // Inwards, the arrow says which way the edge goes, so it is the
-            // opposite edge that moves.
-            let edge = match grow {
-                Grow::Outwards => dir,
-                Grow::Inwards => dir.opposite(),
-            };
-            ws.tiling.resize(edge, grow, px, &frame);
+        let Some((ws, frame)) = self.here() else {
+            return;
+        };
+        if ws.cover.is_some() || ws.layer() == Layer::Floating {
+            return;
         }
+        // The arrow is the way an edge travels, so to shrink it has to be the
+        // edge on the other side.
+        let edge = match grow {
+            Grow::Outwards => dir,
+            Grow::Inwards => dir.opposite(),
+        };
+        ws.tiling.resize(edge, grow, px, &frame);
     }
 
     pub fn pressed(&mut self, action: &Action) -> Option<Effect> {
@@ -893,19 +910,20 @@ impl Desk {
         let Some((ws, frame)) = self.here() else {
             return;
         };
-        let outcome = match ws.layer() {
-            _ if ws.cover.is_some() => Outcome::Edge,
-            Layer::Tiles => ws.tiling.focus_direction(dir, &frame),
-            Layer::Floating => match floating_towards(&ws.floating, dir) {
-                Some(w) => {
-                    ws.focus(w);
-                    Outcome::Handled
+        if ws.cover.is_none() {
+            match ws.layer() {
+                Layer::Floating => {
+                    if let Some(w) = floating_towards(&ws.floating, dir) {
+                        ws.focus(w);
+                        return;
+                    }
                 }
-                None => Outcome::Edge,
-            },
-        };
-        if outcome == Outcome::Handled {
-            return;
+                Layer::Tiles => {
+                    if ws.tiling.focus_direction(dir, &frame) == Outcome::Handled {
+                        return;
+                    }
+                }
+            }
         }
         match self.workspace_towards(dir) {
             Some(i) => {
@@ -928,8 +946,6 @@ impl Desk {
             return;
         }
         match self.workspace_towards(dir) {
-            // Swapping one lone window's workspace for an empty one next to it
-            // is no move at all, so that counts as the end of the line.
             Some(i) if !self.would_be_pointless(i) => {
                 self.wander();
                 self.send(self.current, i, Some(dir));
@@ -938,17 +954,24 @@ impl Desk {
         }
     }
 
+    /// Taking everything there is to the empty workspace after this one: this
+    /// one would disappear, and that one take its place.
     fn would_be_pointless(&self, to: usize) -> bool {
         let m = &self.monitors[self.current];
-        let from = m.active();
-        let count = from.tiling.windows().len() + from.floating.len();
-        to == m.active + 1 && count == 1 && m.workspaces[to].is_empty()
+        let ws = m.active();
+        let moving = match ws.focused() {
+            Some(w) => ws.tiling.stack_of(w).map_or(1, |s| s.tabs().len()),
+            None => ws.tiling.selected_windows().len(),
+        };
+        let all = ws.tiling.windows().len() + ws.floating.len();
+        to == m.active + 1 && m.workspaces[to].is_empty() && moving == all
     }
 
+    /// About to pass on to another workspace of this monitor. Only the first
+    /// one of a press is where to go back to.
     fn wander(&mut self) {
-        if self.wandered.is_none()
-            && let Some(m) = self.monitors.get(self.current)
-        {
+        let m = &self.monitors[self.current];
+        if self.wandered.is_none_or(|(monitor, _)| monitor != m.id) {
             self.wandered = Some((m.id, m.active().id));
         }
     }
@@ -956,9 +979,17 @@ impl Desk {
     /// Leaving a monitor by way of its last workspace puts it back on the one
     /// it showed before.
     fn stop_wandering(&mut self) {
-        if let Some((monitor, workspace)) = self.wandered.take()
-            && let Some(m) = self.monitors.get_mut(self.current)
-            && m.id == monitor
+        let Some((monitor, workspace)) = self.wandered.take() else {
+            return;
+        };
+        let current = self.current;
+        // The pointer can have changed monitors in between. The one arrived at
+        // stays as it is.
+        if let Some((_, m)) = self
+            .monitors
+            .iter_mut()
+            .enumerate()
+            .find(|(i, m)| *i != current && m.id == monitor)
             && let Some(i) = m.index_of(workspace)
         {
             m.active = i;
@@ -967,36 +998,33 @@ impl Desk {
 
     fn switch_output(&mut self, dir: Direction) {
         if let Some(to) = self.neighbour(dir) {
-            self.stop_wandering();
             self.current = to;
+            self.stop_wandering();
         }
     }
 
     fn move_to_output(&mut self, dir: Direction) {
         if let Some(to) = self.neighbour(dir) {
-            let active = self.monitors[to].active;
-            self.send(to, active, Some(dir));
+            self.send(to, self.monitors[to].active, Some(dir));
+            self.stop_wandering();
         }
     }
 
     /// Takes the focused thing to another workspace and goes along.
     fn send(&mut self, monitor: usize, workspace: usize, dir: Option<Direction>) {
-        if (monitor, workspace) == (self.current, self.monitors[self.current].active) {
+        let from = &mut self.monitors[self.current];
+        if (self.current, from.active) == (monitor, workspace) {
             return;
         }
-        let gaps = self.settings.gaps;
-        let Some(taken) = self.monitors[self.current].active_mut().take_focused() else {
+        let Some(taken) = from.active_mut().take_focused() else {
             return;
         };
-        if monitor != self.current {
-            self.stop_wandering();
-        }
-        self.current = monitor;
         let to = &mut self.monitors[monitor];
+        let frame = to.frame(self.settings.gaps);
         to.active = workspace;
-        let frame = to.frame(gaps);
-        to.active_mut()
-            .put(taken, dir.map_or(Arrival::Fresh, Arrival::Moving), &frame);
+        let arrival = dir.map_or(Arrival::Fresh, Arrival::Moving);
+        to.active_mut().put(taken, arrival, &frame);
+        self.current = monitor;
     }
 
     fn toggle_cover(&mut self, kind: CoverKind) {
@@ -1552,27 +1580,30 @@ fn focus_key(tiling: &Tiling<WindowId>, focus: &Focus<WindowId>) -> Key<WindowId
 /// §12: only the top-left corners count, and only along the direction.
 /// The focused window is the last one.
 fn floating_towards(floating: &[Floating], dir: Direction) -> Option<WindowId> {
-    let at = |f: &Floating| match f.place {
-        FloatPlace::At(r) => Some(match dir.axis() {
-            Axis::Row => r.x,
-            Axis::Column => r.y,
-        }),
+    let corner = |f: &Floating| match f.place {
+        FloatPlace::At(r) if dir.axis() == Axis::Row => Some(r.x),
+        FloatPlace::At(r) => Some(r.y),
         FloatPlace::Unsized => None,
     };
     let (focused, others) = floating.split_last()?;
-    let from = at(focused)?;
-    let candidates = others.iter().filter_map(|f| Some((f.id, at(f)?)));
-    if dir.is_forward() {
+    let from = corner(focused)?;
+    let candidates = others.iter().filter_map(|f| Some((f.id, corner(f)?)));
+    let nearest = if dir.is_forward() {
+        // Of equally near ones COSMIC takes the last this way, and the first
+        // the other way.
         candidates
-            .filter(|(_, x)| *x > from)
-            .min_by_key(|(_, x)| *x)
-            .map(|(id, _)| id)
+            .rev()
+            .filter(|(_, at)| *at > from)
+            .min_by_key(|(_, at)| at - from)
     } else {
         candidates
-            .filter(|(_, x)| *x <= from)
-            .min_by_key(|(_, x)| if *x == from { i32::MAX } else { from - x })
-            .map(|(id, _)| id)
-    }
+            .filter(|(_, at)| *at <= from)
+            .min_by_key(|(_, at)| match from - at {
+                0 => i32::MAX,
+                distance => distance,
+            })
+    };
+    nearest.map(|(id, _)| id)
 }
 
 #[cfg(test)]
