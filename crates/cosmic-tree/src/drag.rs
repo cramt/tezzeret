@@ -2,15 +2,14 @@
 //! laid out with a band inside every group's edges, so there is room to aim at
 //! the group itself as well as at the windows in it.
 
-use crate::{
-    geometry::{Axis, Direction, Frame, Point, Rect, Sides},
-    tiling::{Arrival, Detached, Focus, Tiling},
-    tree::{Group, GroupId, Key, Layout, Node, Stack},
-};
+use crate::geometry::{Axis, Direction, Frame, Point, Rect, Sides};
+use crate::tiling::{Arrival, Detached, Focus, Tiling};
+use crate::tree::{Group, GroupId, Key, Layout, Node};
 
+/// The band inside a group's edges, and the gap between its children.
 const BAND: i32 = 32;
-/// A band that is already the target is easier to stay in.
-const BAND_HELD: i32 = 80;
+/// The band the pointer is already in is thicker, so it takes more to leave.
+const BAND_IN_EFFECT: i32 = 80;
 const SETTLE_MS: u64 = 150;
 const SETTLE_LEAVING_SLOT_MS: u64 = 500;
 
@@ -27,32 +26,32 @@ pub enum Zone<W> {
     Between(GroupId, usize),
 }
 
-impl<W> Zone<W> {
-    fn key(self) -> Key<W> {
+impl<W: Copy> Zone<W> {
+    fn node(&self) -> Key<W> {
         match self {
-            Zone::Stack(k) | Zone::Split(k, _) => k,
-            Zone::Edge(g, _) | Zone::Between(g, _) => Key::Group(g),
+            Zone::Stack(key) | Zone::Split(key, _) => *key,
+            Zone::Edge(id, _) | Zone::Between(id, _) => Key::Group(*id),
         }
     }
 }
 
+/// What is being dragged is either still in the tree or in no tree at all.
 #[derive(Debug, Clone)]
-enum Carried<W> {
-    /// Still in the tree it came from: a drop now changes nothing.
+enum Held<W> {
     InSlot(Key<W>),
-    /// Out of its tree, which has closed up behind it.
-    Lifted {
-        piece: Detached<W>,
-        zone: Option<Zone<W>>,
-    },
+    /// With the zone in effect. None is "nothing targeted yet".
+    Lifted(Detached<W>, Option<Zone<W>>),
 }
 
 #[derive(Debug, Clone)]
 pub struct Drag<W> {
     window: W,
-    carried: Carried<W>,
-    /// When the pointer left the zone in effect.
+    held: Held<W>,
+    /// When the pointer left the zone in effect, or the own slot.
     left_at: Option<u64>,
+    /// The group a split makes in the preview. The same one every time, so
+    /// that it can be told from the real ones.
+    preview_group: GroupId,
 }
 
 /// What to show for a drag.
@@ -64,21 +63,35 @@ pub struct Preview<W> {
     pub hint: Option<Rect>,
 }
 
+/// What the pointer is over.
+enum Hit<W> {
+    /// Nothing at all.
+    Outside,
+    /// Where the window goes already: its slot, or what the preview made up.
+    Current,
+    Zone(Zone<W>),
+}
+
 impl<W: Copy + Eq> Drag<W> {
+    fn new(window: W, held: Held<W>) -> Self {
+        Self {
+            window,
+            held,
+            left_at: None,
+            preview_group: GroupId::fresh(),
+        }
+    }
+
     /// Picks up the window or stack that `w` is in.
     pub fn start(tiling: &Tiling<W>, w: W) -> Option<Self> {
-        let root = tiling.root()?;
-        let key = root.at(&root.leaf_of(w)?).key();
-        Some(Self {
-            window: w,
-            carried: Carried::InSlot(key),
-            left_at: None,
-        })
+        let leaf = tiling.leaf(w)?;
+        Some(Self::new(w, Held::InSlot(leaf.key())))
     }
 
     /// Pulls one tab out of its stack. The stack keeps the slot.
     pub fn start_tab(tiling: &mut Tiling<W>, w: W) -> Option<Self> {
-        if tiling.stack_of(w)?.tabs().len() == 1 {
+        // The only tab is the whole stack, and that has a slot to go back to.
+        if tiling.stack_of(w).is_none_or(|s| s.tabs().len() == 1) {
             return Self::start(tiling, w);
         }
         tiling.remove(w);
@@ -87,14 +100,7 @@ impl<W: Copy + Eq> Drag<W> {
 
     /// A window that wasn't tiled to begin with.
     pub fn carrying(w: W) -> Self {
-        Self {
-            window: w,
-            carried: Carried::Lifted {
-                piece: Detached::window(w),
-                zone: None,
-            },
-            left_at: None,
-        }
+        Self::new(w, Held::Lifted(Detached::window(w), None))
     }
 
     /// The window under the pointer when the drag began.
@@ -103,33 +109,38 @@ impl<W: Copy + Eq> Drag<W> {
     }
 
     pub fn is_in_slot(&self) -> bool {
-        matches!(self.carried, Carried::InSlot(_))
+        matches!(self.held, Held::InSlot(_))
     }
 
     /// Windows that are in no tree while this drag lasts.
     pub fn lifted(&self) -> Option<&Detached<W>> {
-        match &self.carried {
-            Carried::InSlot(_) => None,
-            Carried::Lifted { piece, .. } => Some(piece),
+        match &self.held {
+            Held::InSlot(_) => None,
+            Held::Lifted(piece, _) => Some(piece),
         }
     }
 
     pub fn zone(&self) -> Option<Zone<W>> {
-        match self.carried {
-            Carried::InSlot(_) => None,
-            Carried::Lifted { zone, .. } => zone,
+        match self.held {
+            Held::InSlot(_) => None,
+            Held::Lifted(_, zone) => zone,
         }
     }
 
     /// The pointer went to another tree. `home` closes up, and nothing is
     /// targeted yet.
     pub fn leave(&mut self, home: &mut Tiling<W>) {
+        self.target(home, None);
+    }
+
+    /// Puts a zone into effect. Leaving the own slot closes it.
+    fn target(&mut self, tiling: &mut Tiling<W>, new: Option<Zone<W>>) {
         self.left_at = None;
-        match &mut self.carried {
-            Carried::Lifted { zone, .. } => *zone = None,
-            Carried::InSlot(_) => {
-                if let Some(piece) = home.detach_leaf_of(self.window) {
-                    self.carried = Carried::Lifted { piece, zone: None };
+        match &mut self.held {
+            Held::Lifted(_, zone) => *zone = new,
+            Held::InSlot(_) => {
+                if let Some(piece) = tiling.detach(Focus::Window(self.window)) {
+                    self.held = Held::Lifted(piece, new);
                 }
             }
         }
@@ -138,77 +149,156 @@ impl<W: Copy + Eq> Drag<W> {
     /// The pointer moved over `tiling`. While [`Drag::is_in_slot`], that has to
     /// be the tree the drag started in. `now` is any clock in milliseconds.
     pub fn motion(&mut self, tiling: &mut Tiling<W>, area: Rect, pointer: Point, now: u64) {
-        let current = self.zone();
-        let shown = self.shown(tiling);
-        let hovered = match shown.root() {
-            Some(root) => zone_at(root, area, pointer, current),
-            None => None,
+        let hit = self.hit(tiling, area, pointer);
+        let zone = match hit {
+            Hit::Outside => return,
+            Hit::Current => {
+                self.left_at = None;
+                return;
+            }
+            Hit::Zone(zone) if self.zone() == Some(zone) => {
+                self.left_at = None;
+                return;
+            }
+            Hit::Zone(zone) => zone,
         };
-        let stays = match hovered {
-            // Outside everything: nothing changes.
-            None => true,
-            // Over itself, or over a group that only the preview has.
-            Some(z) if z.key() == self.own_key() => true,
-            Some(z) if !has(tiling, z.key()) => true,
-            Some(z) => Some(z) == current,
-        };
-        if stays {
-            self.left_at = None;
-            return;
-        }
-        let settle = if self.is_in_slot() {
+        let delay = if self.is_in_slot() {
             SETTLE_LEAVING_SLOT_MS
         } else {
             SETTLE_MS
         };
-        if now.saturating_sub(*self.left_at.get_or_insert(now)) < settle {
+        if now.saturating_sub(*self.left_at.get_or_insert(now)) < delay {
             return;
         }
-        if self.is_in_slot() {
-            self.leave(tiling);
-        }
-        self.left_at = None;
-        if let Carried::Lifted { zone, .. } = &mut self.carried {
-            // Lifting may have collapsed the group that was aimed at.
-            *zone = hovered.filter(|z| has(tiling, z.key()));
+        let zone = match self.held {
+            Held::InSlot(slot) => without_slot(zone, slot, tiling),
+            Held::Lifted(..) => zone,
+        };
+        self.target(tiling, Some(zone));
+        // The zone's group can have gone with the slot. Then what matters is
+        // what the pointer is over now.
+        if tiling.node(zone.node()).is_none() {
+            let instead = match self.hit(tiling, area, pointer) {
+                Hit::Zone(zone) => Some(zone),
+                Hit::Outside | Hit::Current => None,
+            };
+            self.target(tiling, instead);
         }
     }
 
-    fn own_key(&self) -> Key<W> {
-        match &self.carried {
-            Carried::InSlot(key) => *key,
-            Carried::Lifted { piece, .. } => piece.key(),
-        }
+    /// The zone in effect, if its node is still there.
+    fn valid_zone(&self, tiling: &Tiling<W>) -> Option<Zone<W>> {
+        self.zone()
+            .filter(|zone| tiling.node(zone.node()).is_some())
     }
 
-    /// The tree as the drag shows it: only a split makes room beforehand.
-    fn shown(&self, tiling: &Tiling<W>) -> Tiling<W> {
-        let mut shown = tiling.clone();
-        if let Carried::Lifted {
-            piece,
-            zone: Some(zone @ Zone::Split(..)),
-        } = &self.carried
+    /// The tree as shown: with a placeholder where a split makes room for one,
+    /// and in a tree that has no other place for it.
+    fn shown(&self, tiling: &Tiling<W>) -> Option<Node<W>> {
+        let placeholder = Node::Window(self.window);
+        let Some(root) = tiling.root().cloned() else {
+            return self.lifted().map(|_| placeholder);
+        };
+        if let Some(Zone::Split(key, dir)) = self.valid_zone(tiling)
+            && let Some(path) = root.find(key)
         {
-            drop_at(&mut shown, piece.clone(), *zone);
+            let id = self.preview_group;
+            return Some(root.edit(&path, |old| old.split_as(id, placeholder, dir)));
         }
-        shown
+        Some(root)
+    }
+
+    /// Whether a node of the shown tree is where the window goes already.
+    fn is_current(&self, key: Key<W>) -> bool {
+        let slot = match self.held {
+            Held::InSlot(slot) => slot,
+            Held::Lifted(..) => Key::Window(self.window),
+        };
+        key == slot || key == Key::Group(self.preview_group)
+    }
+
+    fn hit(&self, tiling: &Tiling<W>, area: Rect, pointer: Point) -> Hit<W> {
+        let shown = self.shown(tiling);
+        let Some(mut node) = shown.as_ref() else {
+            return Hit::Outside;
+        };
+        if !area.contains(pointer) {
+            return Hit::Outside;
+        }
+        let mut rect = area;
+        while let Node::Group(group) = node {
+            let views = child_views(group, rect);
+            match views.iter().position(|view| view.contains(pointer)) {
+                Some(i) => (node, rect) = (&group.nodes()[i], views[i]),
+                None if self.is_current(node.key()) => return Hit::Current,
+                None => return self.hit_group(group, rect, &views, pointer),
+            }
+        }
+        if self.is_current(node.key()) {
+            return Hit::Current;
+        }
+        Hit::Zone(leaf_zone(node.key(), rect, pointer))
+    }
+
+    /// Z-2: in the band of a group, or between its children.
+    fn hit_group(&self, group: &Group<W>, rect: Rect, views: &[Rect], p: Point) -> Hit<W> {
+        let id = group.id();
+        // This order decides whose the corners are.
+        for dir in Direction::ALL {
+            let edge = Zone::Edge(id, dir);
+            let band = if self.zone() == Some(edge) {
+                BAND_IN_EFFECT
+            } else {
+                BAND
+            };
+            let depth = match dir {
+                Direction::Left => p.x - rect.x,
+                Direction::Up => p.y - rect.y,
+                Direction::Right => rect.right() - 1 - p.x,
+                Direction::Down => rect.bottom() - 1 - p.y,
+            };
+            if depth < band {
+                return Hit::Zone(edge);
+            }
+        }
+        let starts_before = |view: &&Rect| match group.axis() {
+            Axis::Row => view.x <= p.x,
+            Axis::Column => view.y <= p.y,
+        };
+        let before = views
+            .iter()
+            .filter(starts_before)
+            .count()
+            .saturating_sub(1)
+            .min(group.len() - 2);
+        // Dropping next to the own slot is dropping in it.
+        if let Held::InSlot(slot) = self.held
+            && group.nodes()[before..=before + 1]
+                .iter()
+                .any(|n| n.key() == slot)
+        {
+            return Hit::Current;
+        }
+        Hit::Zone(Zone::Between(id, before))
     }
 
     pub fn preview(&self, tiling: &Tiling<W>, area: Rect) -> Preview<W> {
-        let shown = self.shown(tiling);
-        let layout = shown
-            .root()
-            .map_or_else(Layout::empty, |r| group_view(r, area));
-        let hint = match self.zone() {
-            _ if self.is_in_slot() => layout.get(self.own_key()),
-            None if tiling.is_empty() => Some(area),
-            None => None,
-            Some(Zone::Split(..)) => layout.get(self.own_key()),
-            Some(Zone::Stack(key)) => layout.get(key),
-            Some(Zone::Edge(id, dir)) => layout
-                .get(Key::Group(id))
-                .map(|r| band(r, dir, BAND).inset(BAND / 4)),
-            Some(Zone::Between(id, i)) => between(&shown, &layout, id, i),
+        let mut layout = Layout::new();
+        if let Some(shown) = self.shown(tiling) {
+            group_view(&shown, area, &mut layout);
+        }
+        let hint = match (&self.held, self.valid_zone(tiling)) {
+            (Held::InSlot(slot), _) => layout.get(*slot),
+            (Held::Lifted(..), None) => layout.get(Key::Window(self.window)),
+            (_, Some(Zone::Stack(key))) => layout.get(key),
+            (_, Some(Zone::Split(..))) => layout.get(Key::Window(self.window)),
+            (_, Some(Zone::Edge(id, dir))) => {
+                layout.get(Key::Group(id)).map(|rect| band_at(rect, dir))
+            }
+            (_, Some(Zone::Between(id, i))) => match tiling.node(Key::Group(id)) {
+                Some(Node::Group(group)) => gap_after(group, i, &layout),
+                _ => None,
+            },
         };
         Preview { layout, hint }
     }
@@ -216,194 +306,49 @@ impl<W: Copy + Eq> Drag<W> {
     /// Lets go over `tiling`, which must be the tree last passed to
     /// [`Drag::motion`]. The dragged window ends up focused.
     pub fn finish(self, tiling: &mut Tiling<W>, frame: &Frame) {
-        match self.carried {
-            Carried::InSlot(_) => {}
-            Carried::Lifted { piece, zone } => match zone {
-                Some(zone) if has(tiling, zone.key()) => drop_at(tiling, piece, zone),
-                _ => tiling.attach(piece, Arrival::Fresh, frame),
+        let zone = self.valid_zone(tiling);
+        let piece = match self.held {
+            Held::InSlot(_) => {
+                tiling.focus_window(self.window);
+                return;
+            }
+            Held::Lifted(piece, _) => piece,
+        };
+        match zone {
+            None => tiling.attach(piece, Arrival::Fresh, frame),
+            Some(Zone::Stack(key)) => tiling.stack_onto(key, &piece),
+            Some(Zone::Split(key, dir)) => tiling.split_node(key, dir, piece),
+            Some(Zone::Between(id, i)) => tiling.insert_into(id, i + 1, piece),
+            Some(Zone::Edge(id, dir)) => match tiling.node(Key::Group(id)) {
+                Some(Node::Group(group)) if group.axis() == dir.axis() => {
+                    let at = if dir.is_forward() { group.len() } else { 0 };
+                    tiling.insert_into(id, at, piece);
+                }
+                _ => tiling.split_node(Key::Group(id), dir, piece),
             },
         }
-        tiling.focus_window(self.window);
     }
 }
 
-fn has<W: Copy + Eq>(tiling: &Tiling<W>, key: Key<W>) -> bool {
-    tiling.root().is_some_and(|r| r.find(key).is_some())
-}
-
-fn drop_at<W: Copy + Eq>(tiling: &mut Tiling<W>, piece: Detached<W>, zone: Zone<W>) {
-    let Some(root) = tiling.root.take() else {
-        return;
-    };
-    let Some(path) = root.find(zone.key()) else {
-        tiling.root = Some(root);
-        return;
-    };
-    let Detached { node, focus } = piece;
-    for w in node.windows() {
-        tiling.note_focus(w);
+/// A gap is named by the child before it, and there is one child less once
+/// the slot closes.
+fn without_slot<W: Copy + Eq>(zone: Zone<W>, slot: Key<W>, tiling: &Tiling<W>) -> Zone<W> {
+    if let Zone::Between(id, i) = zone
+        && let Some(Node::Group(group)) = tiling.node(Key::Group(id))
+        && group.nodes()[..i].iter().any(|n| n.key() == slot)
+    {
+        return Zone::Between(id, i - 1);
     }
-    tiling.root = Some(root.rewrite(&path, |target| match (zone, target) {
-        (Zone::Stack(_), target) => {
-            let mut stack = match target {
-                Node::Stack(s) => s,
-                Node::Window(w) => Stack::new(w, []),
-                group @ Node::Group(_) => return group,
-            };
-            stack.remembered = None;
-            for w in node.windows() {
-                stack.push(w);
-            }
-            Node::Stack(stack)
-        }
-        (Zone::Split(_, dir), target) => target.beside(node, dir),
-        (Zone::Edge(_, dir), Node::Group(mut g)) if g.axis() == dir.axis() => {
-            let at = if dir.is_forward() { g.len() } else { 0 };
-            g.insert(at, node);
-            Node::Group(g)
-        }
-        (Zone::Edge(_, dir), target) => target.beside(node, dir),
-        (Zone::Between(_, i), Node::Group(mut g)) => {
-            let at = (i + 1).min(g.len());
-            g.insert(at, node);
-            Node::Group(g)
-        }
-        (Zone::Between(..), target) => target,
-    }));
-    match focus {
-        Focus::Window(w) => tiling.focus_window(w),
-        other => tiling.focus = Some(other),
-    }
+    zone
 }
 
-/// The layout while dragging.
-pub(crate) fn group_view<W: Copy + Eq>(root: &Node<W>, area: Rect) -> Layout<W> {
-    fn place<W: Copy + Eq>(node: &Node<W>, rect: Rect, out: &mut Layout<W>) {
-        out.push(node.key(), rect);
-        if let Node::Group(g) = node {
-            for (child, rect) in g.nodes().iter().zip(children(g, rect)) {
-                place(child, rect, out);
-            }
-        }
-    }
-    let mut out = Layout::empty();
-    place(root, area, &mut out);
-    out
-}
-
-fn children<W: Copy + Eq>(g: &Group<W>, rect: Rect) -> Vec<Rect> {
-    let last = g.len() - 1;
-    g.split(rect.inset(BAND))
-        .into_iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let before = if i > 0 { BAND / 2 } else { 0 };
-            let after = if i < last { BAND / 2 } else { 0 };
-            r.trim(match g.axis() {
-                Axis::Row => Sides {
-                    left: before,
-                    right: after,
-                    ..Sides::default()
-                },
-                Axis::Column => Sides {
-                    up: before,
-                    down: after,
-                    ..Sides::default()
-                },
-            })
-        })
-        .collect()
-}
-
-fn band(r: Rect, dir: Direction, thick: i32) -> Rect {
-    match dir {
-        Direction::Left => Rect::new(r.x, r.y, thick, r.h),
-        Direction::Right => Rect::new(r.right() - thick, r.y, thick, r.h),
-        Direction::Up => Rect::new(r.x, r.y, r.w, thick),
-        Direction::Down => Rect::new(r.x, r.bottom() - thick, r.w, thick),
-    }
-}
-
-fn between<W: Copy + Eq>(
-    tiling: &Tiling<W>,
-    layout: &Layout<W>,
-    id: GroupId,
-    index: usize,
-) -> Option<Rect> {
-    let root = tiling.root()?;
-    let group = root.group_at(&root.find(Key::Group(id))?)?;
-    let before = layout.get(group.nodes().get(index)?.key())?;
-    let after = layout.get(group.nodes().get(index + 1)?.key())?;
-    Some(
-        match group.axis() {
-            Axis::Row => Rect::new(before.right(), before.y, after.x - before.right(), before.h),
-            Axis::Column => Rect::new(
-                before.x,
-                before.bottom(),
-                before.w,
-                after.y - before.bottom(),
-            ),
-        }
-        .inset(BAND / 4),
-    )
-}
-
-fn zone_at<W: Copy + Eq>(
-    root: &Node<W>,
-    area: Rect,
-    p: Point,
-    current: Option<Zone<W>>,
-) -> Option<Zone<W>> {
-    if !area.contains(p) {
-        return None;
-    }
-    let (mut node, mut rect) = (root, area);
-    while let Node::Group(g) = node {
-        let rects = children(g, rect);
-        match rects.iter().position(|r| r.contains(p)) {
-            Some(i) => (node, rect) = (&g.nodes()[i], rects[i]),
-            None => return Some(zone_in_group(g, rect, &rects, p, current)),
-        }
-    }
-    Some(zone_in_leaf(node.key(), rect, p))
-}
-
-fn zone_in_group<W: Copy + Eq>(
-    g: &Group<W>,
-    mut rect: Rect,
-    children: &[Rect],
-    p: Point,
-    current: Option<Zone<W>>,
-) -> Zone<W> {
-    for dir in Direction::ALL {
-        let edge = Zone::Edge(g.id(), dir);
-        let thick = if current == Some(edge) {
-            BAND_HELD
-        } else {
-            BAND
-        };
-        if band(rect, dir, thick).contains(p) {
-            return edge;
-        }
-        let mut strip = Sides::default();
-        strip.set(dir, thick);
-        rect = rect.trim(strip);
-    }
-    let started = children
-        .iter()
-        .filter(|r| match g.axis() {
-            Axis::Row => r.x <= p.x,
-            Axis::Column => r.y <= p.y,
-        })
-        .count();
-    Zone::Between(g.id(), started.saturating_sub(1))
-}
-
-fn zone_in_leaf<W: Copy + Eq>(key: Key<W>, r: Rect, p: Point) -> Zone<W> {
+/// Z-3: the middle ninth joins, and otherwise it is the nearest side, by
+/// fraction of the size rather than by distance.
+fn leaf_zone<W>(key: Key<W>, r: Rect, p: Point) -> Zone<W> {
+    let third = |len: i32| (f64::from(len) / 3.0).round() as i32;
+    let (w3, h3) = (third(r.w), third(r.h));
     let (dx, dy) = (p.x - r.x, p.y - r.y);
-    let third = |n: i32| (f64::from(n) / 3.0).round() as i32;
-    let middle = |d: i32, n: i32| (third(n)..2 * third(n)).contains(&d);
-    if middle(dx, r.w) && middle(dy, r.h) {
+    if (w3..2 * w3).contains(&dx) && (h3..2 * h3).contains(&dy) {
         return Zone::Stack(key);
     }
     let (fx, fy) = (
@@ -422,4 +367,55 @@ fn zone_in_leaf<W: Copy + Eq>(key: Key<W>, r: Rect, p: Point) -> Zone<W> {
         Direction::Down
     };
     Zone::Split(key, dir)
+}
+
+/// Where a group's children go while dragging, given where the group does.
+fn child_views<W: Copy + Eq>(group: &Group<W>, rect: Rect) -> Vec<Rect> {
+    let last = group.len() - 1;
+    let towards_start = match group.axis() {
+        Axis::Row => Direction::Left,
+        Axis::Column => Direction::Up,
+    };
+    group
+        .slots(rect.inset(BAND))
+        .into_iter()
+        .enumerate()
+        .map(|(i, slot)| {
+            let mut sides = Sides::default();
+            if i > 0 {
+                sides.set(towards_start, BAND / 2);
+            }
+            if i < last {
+                sides.set(towards_start.opposite(), BAND / 2);
+            }
+            slot.trim(sides)
+        })
+        .collect()
+}
+
+fn group_view<W: Copy + Eq>(node: &Node<W>, rect: Rect, out: &mut Layout<W>) {
+    out.push(node.key(), rect);
+    if let Node::Group(group) = node {
+        for (child, view) in group.nodes().iter().zip(child_views(group, rect)) {
+            group_view(child, view, out);
+        }
+    }
+}
+
+fn band_at(r: Rect, dir: Direction) -> Rect {
+    match dir {
+        Direction::Left => Rect::new(r.x, r.y, BAND, r.h),
+        Direction::Right => Rect::new(r.right() - BAND, r.y, BAND, r.h),
+        Direction::Up => Rect::new(r.x, r.y, r.w, BAND),
+        Direction::Down => Rect::new(r.x, r.bottom() - BAND, r.w, BAND),
+    }
+}
+
+fn gap_after<W: Copy + Eq>(group: &Group<W>, i: usize, layout: &Layout<W>) -> Option<Rect> {
+    let a = layout.get(group.nodes().get(i)?.key())?;
+    let b = layout.get(group.nodes().get(i + 1)?.key())?;
+    Some(match group.axis() {
+        Axis::Row => Rect::new(a.right(), a.y, b.x - a.right(), a.h),
+        Axis::Column => Rect::new(a.x, a.bottom(), a.w, b.y - a.bottom()),
+    })
 }

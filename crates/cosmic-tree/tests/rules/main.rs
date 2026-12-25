@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Tessellate contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Unlike the crate: the cases are copied from docs/cosmic-tiling-rules.md.
+
 //! `docs/cosmic-tiling-rules.md`, case by case. Weights left out mean equal.
 
 mod notation;

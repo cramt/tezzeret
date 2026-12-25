@@ -65,5 +65,8 @@ dev/e2e.sh        # a real, headless river: key presses, drags, a panel, a lock 
 nix flake check   # all of it
 ```
 
-GPL-3.0-only: the rules were read out of cosmic-comp, and their write-up is
-GPL-2.0-or-later.
+MIT, except for two files that aren't part of anything built:
+`docs/cosmic-tiling-rules.md` is Tessellate's, and the case table in
+`crates/cosmic-tree/tests/rules/main.rs` is copied from it, so both are
+GPL-2.0-or-later (`LICENSES/`). `cosmic-tree` was written from that description
+of the behaviour, not from cosmic-comp's code; keep it that way when changing it.
