@@ -78,6 +78,13 @@ impl FromStr for KeyCombo {
     }
 }
 
+fn is_bare_super(combo: &str) -> bool {
+    matches!(
+        combo.trim().to_ascii_lowercase().as_str(),
+        "super" | "logo" | "mod4"
+    )
+}
+
 /// xkbcommon's names in lower case, without needing libxkbcommon for them.
 static KEYSYMS: LazyLock<HashMap<String, u32>> = LazyLock::new(|| {
     let mut names = HashMap::new();
@@ -181,7 +188,8 @@ struct File {
     pointer_follows_focus: bool,
     startup: Vec<String>,
     input: InputSettings,
-    /// On top of the defaults. An empty string takes one away.
+    /// On top of the defaults. An empty string takes one away, and `Super`
+    /// on its own is for tapping it.
     bindings: BTreeMap<String, String>,
 }
 
@@ -209,6 +217,8 @@ pub struct Config {
     pub startup: Vec<String>,
     pub input: InputSettings,
     pub bindings: BTreeMap<KeyCombo, Action>,
+    /// What tapping Super does.
+    pub super_tap: Option<Action>,
 }
 
 fn default_bindings() -> anyhow::Result<BTreeMap<KeyCombo, Action>> {
@@ -246,7 +256,15 @@ impl Config {
     pub fn parse(text: Option<&str>) -> anyhow::Result<Self> {
         let file: File = toml::from_str(text.unwrap_or_default())?;
         let mut bindings = default_bindings()?;
+        let mut super_tap = None;
         for (combo, action) in &file.bindings {
+            if is_bare_super(combo) {
+                super_tap = Some(action)
+                    .filter(|a| !a.trim().is_empty())
+                    .map(|a| a.parse())
+                    .transpose()?;
+                continue;
+            }
             let combo: KeyCombo = combo.parse()?;
             if action.trim().is_empty() {
                 bindings.remove(&combo);
@@ -272,6 +290,7 @@ impl Config {
             startup: file.startup,
             input: file.input,
             bindings,
+            super_tap,
         })
     }
 
@@ -340,6 +359,21 @@ mod tests {
         assert!(!c.bindings.contains_key(&combo("Super+x")));
         assert_eq!(c.settings.workspace_axis, Axis::Row);
         assert_eq!(c.theme.accent.r, 0x8b);
+    }
+
+    #[test]
+    fn super_alone_is_its_tap() {
+        assert_eq!(Config::parse(None).unwrap().super_tap, None);
+        let c = Config::parse(Some(r#"bindings.Super = "spawn fuzzel""#)).unwrap();
+        assert_eq!(c.super_tap, Some(Action::Spawn("fuzzel".into())));
+        let c = Config::parse(Some(r#"bindings.super = """#)).unwrap();
+        assert_eq!(c.super_tap, None);
+        assert!(
+            Config::parse(Some(r#"bindings.Super = "clsoe""#))
+                .unwrap_err()
+                .to_string()
+                .contains("clsoe")
+        );
     }
 
     #[test]

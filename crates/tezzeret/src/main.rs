@@ -6,6 +6,7 @@ mod desk;
 mod input;
 mod paint;
 mod river;
+mod tap;
 mod wm;
 mod workspaces;
 

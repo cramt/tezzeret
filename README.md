@@ -45,6 +45,10 @@ wrong with yours. The shortcuts are COSMIC's:
 | Super + drag | move; the middle of a window stacks, its sides split |
 | Super + right drag | resize |
 
+Tapping Super on its own does whatever `bindings.Super` says; COSMIC opens its
+launcher there. It needs river 0.6, which says when a key nobody bound was
+pressed, so Super + any other key never counts as a tap.
+
 On a locked screen only the media keys (`XF86…`) do anything.
 
 ## What COSMIC has and this doesn't
