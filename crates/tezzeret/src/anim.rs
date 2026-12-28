@@ -155,6 +155,10 @@ impl Slide {
         self.progress(now) >= 1.0
     }
 
+    pub fn is_leaving(&self, w: WindowId) -> bool {
+        self.leaving.iter().any(|(id, _)| *id == w)
+    }
+
     pub fn holds(&self, r: Rect) -> bool {
         self.monitor.contains(Point {
             x: r.x + r.w / 2,
@@ -202,6 +206,22 @@ mod tests {
         let back = Slide::new(monitor, Axis::Row, false, vec![], t0, 100 * MS);
         assert_eq!(back.coming(w, t0), Rect::new(-990, 10, 100, 100));
         assert!(back.holds(w) && !back.holds(Rect::new(1200, 0, 10, 10)));
+    }
+
+    #[test]
+    fn a_slide_knows_the_windows_it_draws_leaving() {
+        let monitor = Rect::new(0, 0, 1000, 500);
+        let going = (WindowId(1), Rect::new(10, 10, 100, 100));
+        let s = Slide::new(
+            monitor,
+            Axis::Row,
+            true,
+            vec![going],
+            Instant::now(),
+            100 * MS,
+        );
+        assert!(s.is_leaving(WindowId(1)));
+        assert!(!s.is_leaving(WindowId(2)));
     }
 
     const MS: Duration = Duration::from_millis(1);

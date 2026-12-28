@@ -574,6 +574,9 @@ impl App {
             }
             Input::OtherModifier | Input::Typed => {}
             Input::Repeat => self.desk.repeat(),
+            Input::Clicked(w) if self.is_leaving(w) => {
+                debug!(?w, "click on a window sliding out of its monitor, ignored");
+            }
             Input::Clicked(w) => {
                 if let Some(seat) = &mut self.seat
                     && seat.layer_focus == LayerFocus::Lent
@@ -581,6 +584,16 @@ impl App {
                     seat.told_focus = None;
                 }
                 self.desk.focus(w);
+            }
+            // A window of the workspace just left, still drawn while it slides
+            // away. Focusing it would switch straight back to its workspace, and
+            // a keyboard switch warps the pointer (pointer_follows_focus), which
+            // counts as moving it, often onto one of these.
+            Input::Hovered(w) if self.is_leaving(w) => {
+                debug!(
+                    ?w,
+                    "pointer entered a window sliding out of its monitor, ignored"
+                );
             }
             Input::Hovered(w) => {
                 // Windows also slide under a pointer that never moved.
@@ -649,6 +662,10 @@ impl App {
                 }
             }
         }
+    }
+
+    fn is_leaving(&self, w: WindowId) -> bool {
+        self.slides.values().any(|s| s.is_leaving(w))
     }
 
     fn hover_empty_monitor(&mut self) {
