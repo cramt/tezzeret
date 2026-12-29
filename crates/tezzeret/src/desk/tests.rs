@@ -301,3 +301,20 @@ fn panels_see_the_workspaces_and_can_pick_one() {
     assert_eq!(d.workspaces()[0].id, second);
     assert_eq!(shown(&d)[0], (LEFT, 0, true));
 }
+
+#[test]
+fn the_pointer_cant_reach_a_workspace_that_was_left() {
+    let mut d = desk();
+    d.open(A, Hints::default());
+    d.open(B, Hints::default());
+    press(&mut d, &["move down", "move down", "focus up"]);
+    assert_eq!((workspace(&d), d.focused()), ((0, 0), Some(A)));
+    // B is still drawn while its workspace slides away.
+    d.focus(B);
+    d.start_move(B, Point { x: 5, y: 5 });
+    d.start_resize(B, Point { x: 5, y: 5 }, None);
+    d.start_tab_drag(B, Point { x: 5, y: 5 });
+    assert_eq!(workspace(&d), (0, 0));
+    assert_eq!(d.focused(), Some(A));
+    assert!(matches!(d.mode, Mode::Normal));
+}

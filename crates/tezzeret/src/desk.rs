@@ -644,9 +644,18 @@ impl Desk {
         }
     }
 
+    /// Whether the window is on a workspace its monitor shows. One on a
+    /// workspace sliding away is still drawn, and so still under the pointer,
+    /// but it isn't there any more: taking the pointer's word for it would
+    /// switch straight back to that workspace.
+    fn shows(&self, w: WindowId) -> bool {
+        self.locate(w)
+            .is_some_and(|(m, i)| self.monitors[m].active == i)
+    }
+
     /// Clicked, or hovered with focus-follows-pointer.
     pub fn focus(&mut self, w: WindowId) {
-        if matches!(self.mode, Mode::Dragging { .. }) {
+        if matches!(self.mode, Mode::Dragging { .. }) || !self.shows(w) {
             return;
         }
         if let Some((m, i)) = self.locate(w) {
@@ -1121,7 +1130,7 @@ impl Desk {
 
     /// Super+left on a window.
     pub fn start_move(&mut self, w: WindowId, pointer: Point) {
-        if self.uses_pointer() {
+        if self.uses_pointer() || !self.shows(w) {
             return;
         }
         self.focus(w);
@@ -1148,7 +1157,7 @@ impl Desk {
 
     /// A tab pulled out of its bar.
     pub fn start_tab_drag(&mut self, w: WindowId, pointer: Point) {
-        if self.uses_pointer() {
+        if self.uses_pointer() || !self.shows(w) {
             return;
         }
         let Some((m, i)) = self.locate(w) else { return };
@@ -1170,7 +1179,7 @@ impl Desk {
         pointer: Point,
         edges: Option<(Option<Direction>, Option<Direction>)>,
     ) {
-        if self.uses_pointer() {
+        if self.uses_pointer() || !self.shows(w) {
             return;
         }
         self.focus(w);
