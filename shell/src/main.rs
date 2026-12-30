@@ -12,6 +12,7 @@ mod emoji;
 mod files;
 mod list;
 mod lock;
+mod media;
 mod panels;
 mod popups;
 mod state;
@@ -21,7 +22,7 @@ mod ui;
 
 use std::{env, io::Read, net::Shutdown, os::unix::net::UnixStream, process::ExitCode};
 
-use amane::{App, IpcCall, Media, ipc_socket};
+use amane::{App, IpcCall, ipc_socket};
 use anyhow::{Context, bail};
 
 use crate::{
@@ -119,12 +120,11 @@ const COMMANDS: &[(&str, Handler)] = &[
     ("microphone", |args| level(Level::Microphone, args)),
     ("brightness", |args| level(Level::Brightness, args)),
     ("media", |args| {
-        match word(args) {
-            "toggle" => Media::play_pause(),
-            "next" => Media::next(),
-            "previous" => Media::previous(),
-            other => return unknown(other),
-        }
+        let word = word(args);
+        let Some(command) = media::Command::parse(word) else {
+            return unknown(word);
+        };
+        media::send(command);
         OK.into()
     }),
     ("screenshot", |_| {

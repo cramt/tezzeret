@@ -21,6 +21,8 @@ anyhow = "1"
 emojis = "0.9"
 fontconfig = "0.11"
 jiff = "0.2"
+# Amane's own, for listing what plays sound (media.rs).
+libpulse-binding = "2.30"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
 swash = "0.2.10"

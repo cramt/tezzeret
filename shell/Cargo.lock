@@ -1902,6 +1902,7 @@ dependencies = [
  "fontconfig",
  "jiff",
  "ksni",
+ "libpulse-binding",
  "png",
  "serde",
  "swash",
